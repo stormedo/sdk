@@ -62,9 +62,9 @@ jobs:
         run: |
           sha256sum --check --strict SHA256SUMS
           npm publish "./stormedo-sdk-$SDK_VERSION.tgz" --access public --tag "$NPM_DIST_TAG" --provenance=false
-      - name: Verify the registry installation
-        run: |
-          mkdir consumer
-          cd consumer
-          npm install --ignore-scripts --no-audit --no-fund "@stormedo/sdk@$SDK_VERSION"
-          node --input-type=module -e 'import { Stormedo, DeliveryVerifier } from "@stormedo/sdk"; if (typeof Stormedo !== "function" || typeof DeliveryVerifier !== "function") process.exit(1);'
+
+  verify:
+    needs: [version, publish]
+    uses: ./.github/workflows/sdk-javascript-verify.yml
+    with:
+      version: ${{ needs.version.outputs.version }}

@@ -1,0 +1,50 @@
+name: Verify JavaScript SDK release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published npm version to verify
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SDK_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Validate the requested version
+        run: |
+          if [[ ! "$SDK_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "::error::Expected a stable version or an alpha, beta, or rc prerelease."
+            exit 1
+          fi
+      - name: Wait for npm and verify the registry installation
+        run: |
+          mkdir consumer
+          cd consumer
+          for attempt in $(seq 1 30); do
+            if npm install --ignore-scripts --no-audit --no-fund --prefer-online --fetch-retries=0 --fetch-timeout=10000 --registry https://registry.npmjs.org "@stormedo/sdk@$SDK_VERSION"; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "::error::The version is still unavailable after 30 installation attempts. Check npm processing and rerun verification without uploading again."
+              exit 1
+            fi
+            echo "Waiting for npm to make $SDK_VERSION installable (attempt $attempt/30)."
+            sleep 10
+          done
+          node --input-type=module -e 'import { Stormedo, DeliveryVerifier } from "@stormedo/sdk"; if (typeof Stormedo !== "function" || typeof DeliveryVerifier !== "function") process.exit(1);'
