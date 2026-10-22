@@ -59,12 +59,9 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
         with:
           packages-dir: upload/
-      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
-        with:
-          version: "0.12.1"
-          python-version: "3.14"
-      - name: Verify the registry installation
-        run: |
-          uv venv --python 3.14 consumer
-          uv pip install --python consumer/bin/python "stormedo==$SDK_VERSION"
-          consumer/bin/python -c 'import importlib.metadata, os; from stormedo import Stormedo, AsyncStormedo, DeliveryVerifier, AsyncDeliveryVerifier; assert importlib.metadata.version("stormedo") == os.environ["SDK_VERSION"]'
+
+  verify:
+    needs: [version, publish]
+    uses: ./.github/workflows/sdk-python-verify.yml
+    with:
+      version: ${{ needs.version.outputs.version }}

@@ -133,20 +133,22 @@ and [PyPI pending-publisher instructions](https://docs.pypi.org/trusted-publishe
 Both release workflows serialize uploads per package and perform a
 registry-installation smoke check afterward. Run release checks, push the
 matching version tag, and let its workflow publish the verified package.
-JavaScript registry verification runs in a separate job and retries installation
-while npm processes the upload. It can also run without uploading through
-`Verify JavaScript SDK release` in Actions, using the published version as input:
+Registry verification runs in a separate job for each language and retries
+installation while the registry makes the upload available. It can also run
+without uploading through `Verify JavaScript SDK release` or
+`Verify Python SDK release` in Actions, using the published version as input:
 
 ```bash
 gh workflow run sdk-javascript-verify.yml --repo stormedo/sdk --ref main -f version=VERSION
+gh workflow run sdk-python-verify.yml --repo stormedo/sdk --ref main -f version=VERSION
 ```
 
 If publication succeeds but that smoke check fails, verify the existing
-registry version before retrying anything. For JavaScript, rerun only the
-verification job or use the verification workflow above. Older JavaScript tags
-and the Python workflow combine upload and verification in one job; verify
-those releases separately if their upload succeeded. A rerun must not attempt
-to upload the same version again.
+registry version before retrying anything. Rerun only the verification job or
+use the matching verification workflow above. Older tags combine upload and
+verification in one job; use the separate verification workflows to recover
+those releases if their upload succeeded. A rerun must not attempt to upload
+the same version again.
 
 Never reuse a published version. For a bad release, publish a corrected
 version, document the impact, and deprecate or yank the affected version when
