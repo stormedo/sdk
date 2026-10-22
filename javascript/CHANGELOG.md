@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-rc.2
+
+- Prepare a release to validate npm trusted publishing through GitHub Actions. Runtime behavior is unchanged from 0.1.0-rc.1.
+
 ## 0.1.0-rc.1
 
 - Prepare the initial public release candidate with request and schedule APIs and signed-delivery verification.

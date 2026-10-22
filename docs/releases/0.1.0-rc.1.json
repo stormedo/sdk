@@ -53,5 +53,23 @@
     }
   ],
   "temporary_receiver_stopped": true,
-  "temporary_tunnel_stopped": true
+  "temporary_tunnel_stopped": true,
+  "publication": {
+    "source_commit": "8a8bdb3b1fa4bb3a0ecd985f489a816acbd805d9",
+    "javascript": {
+      "registry_url": "https://www.npmjs.com/package/@stormedo/sdk/v/0.1.0-rc.1",
+      "workflow_url": "https://github.com/stormedo/sdk/actions/runs/39823380959",
+      "method": "manual_bootstrap",
+      "publisher": "stormedo-publisher",
+      "artifact_checksum_matches_registry": true,
+      "fresh_registry_install_and_imports": "passed"
+    },
+    "python": {
+      "registry_url": "https://pypi.org/project/stormedo/0.1.0rc1/",
+      "workflow_url": "https://github.com/stormedo/sdk/actions/runs/39821981376",
+      "method": "trusted_publishing",
+      "artifact_checksums_match_registry": true,
+      "fresh_registry_install_and_imports": "passed"
+    }
+  }
 }

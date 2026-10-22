@@ -79,6 +79,12 @@ The private source repository requires `--provenance=false` for npm; revisit
 that flag if the SDK source becomes public. The PyPA action generates Python
 attestations.
 
+Create the npm trusted publisher when the next version is ready. Its first
+successful automated publish must complete within two days of creation or
+the configuration expires. If it expires, delete it and create it again
+before publishing. Saving the configuration does not validate it; the first
+successful publish does.
+
 Add publishing controls under `stormedo/sdk` Settings, Secrets and variables,
 Actions, Variables. These are repository variables, not secrets. Keep both
 unset or `false` while preparing the first release. No release workflow uses
@@ -91,14 +97,19 @@ a persistent registry token.
    the `Release JavaScript SDK` run to pass. Its publish job is skipped.
 3. Download the `sdk-javascript-<commit>` artifact from that run and extract
    its ZIP. Check `SHA256SUMS` with `sha256sum --check --strict SHA256SUMS`.
-4. Run `npm login`, then confirm `npm whoami` reports `stormedo-publisher`.
+4. Enable two-factor authentication on `stormedo-publisher`, then run
+   `npm login --auth-type=web`. Confirm `npm whoami` reports
+   `stormedo-publisher`. The manual upload requires account 2FA.
 5. Publish only the verified tarball with `npm publish ./stormedo-sdk-VERSION.tgz
    --access public --tag next --provenance=false`, replacing `VERSION` with
    the actual prerelease version. This step makes the package public.
-6. In the new package's settings, add the trusted publisher from the table
-   above and allow direct `npm publish`.
+6. When the next version is ready, add the trusted publisher from the table
+   above in the package's settings and allow direct `npm publish`.
 7. Set `SDK_NPM_PUBLISH_ENABLED=true` in the SDK repository for later versions.
    Do not rerun the upload for the version already published manually.
+8. Push the next version's tag and complete its automated publish within
+   two days of creating the npm trusted publisher. Confirm both the upload
+   and registry installation check pass.
 
 ## First Python release
 
