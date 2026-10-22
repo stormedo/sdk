@@ -1,0 +1,70 @@
+name: Release Python SDK
+
+on:
+  push:
+    tags: ["sdk-python-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-python-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: "0.12.1"
+          python-version: "3.14"
+      - name: Require a matching version on main
+        id: version
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          uv run --directory python --python 3.14 --locked python scripts/release_version.py
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/sdk-ci.yml
+
+  publish:
+    needs: [version, checks]
+    if: vars.SDK_PYPI_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SDK_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: sdk-python-${{ github.sha }}
+          path: artifacts
+      - name: Verify the tested distributions
+        working-directory: artifacts
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          mkdir ../upload
+          cp "stormedo-$SDK_VERSION-py3-none-any.whl" "stormedo-$SDK_VERSION.tar.gz" ../upload/
+      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
+        with:
+          packages-dir: upload/
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: "0.12.1"
+          python-version: "3.14"
+      - name: Verify the registry installation
+        run: |
+          uv venv --python 3.14 consumer
+          uv pip install --python consumer/bin/python "stormedo==$SDK_VERSION"
+          consumer/bin/python -c 'import importlib.metadata, os; from stormedo import Stormedo, AsyncStormedo, DeliveryVerifier, AsyncDeliveryVerifier; assert importlib.metadata.version("stormedo") == os.environ["SDK_VERSION"]'

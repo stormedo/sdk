@@ -1,0 +1,9 @@
+# Changelog
+
+## Unreleased
+
+- Keep the JWKS timeout active through response-body reading and release failed downloads.
+- Retry interrupted API response downloads with the same submission body and idempotency key.
+- Report caller cancellation as `request_aborted`, including cancellation after response headers.
+- Validate API response fields and preserve status and request ID on `invalid_response` errors.
+- Build clean output before packing and include MIT licensing and source-map targets.

@@ -1,0 +1,51 @@
+{
+  "name": "@stormedo/sdk",
+  "version": "0.1.0-alpha.0",
+  "description": "Send durable HTTP requests and verify Stormedo deliveries",
+  "license": "MIT",
+  "author": {
+    "name": "Stormedo",
+    "email": "dev@stormedo.com"
+  },
+  "homepage": "https://stormedo.com/docs/sdks/javascript/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stormedo/sdk.git",
+    "directory": "javascript"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "src",
+    "LICENSE",
+    "CHANGELOG.md",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.json",
+    "prepack": "bun run build",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "bun run build && node --test tests/*.test.mjs",
+    "verify-package": "node scripts/verify-package.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "jose": "^6.2.10"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

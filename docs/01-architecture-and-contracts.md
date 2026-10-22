@@ -1,0 +1,146 @@
+# SDK Architecture and Contracts
+
+## Package boundaries
+
+Each language SDK is an independent package with its own manifest, lockfile,
+source, tests, README, version, and release artifact. A package contains two
+core capabilities:
+
+- a project-authenticated API client for sending and managing durable requests;
+- a delivery verifier that validates signed inbound deliveries locally.
+
+The API client communicates with the Stormedo API. Delivery verification does
+not call an API verification endpoint. It performs signature, claim, request
+context, and body-digest checks inside the application receiving the delivery.
+
+## Public construction
+
+The common path requires only the value the application already owns:
+
+```ts
+const stormedo = new Stormedo(token);
+const verifier = new DeliveryVerifier(projectId);
+```
+
+```python
+stormedo = Stormedo(token)
+verifier = DeliveryVerifier(project_id)
+```
+
+Endpoint and issuer overrides are optional constructor arguments for local or
+self-hosted deployments. They must not make the production path harder to use.
+Python provides separate synchronous and asynchronous clients and verifiers so
+applications do not need to bridge execution models themselves.
+
+## Sender contract
+
+Language SDKs should expose the same Stormedo operations using idiomatic names
+and types:
+
+- send one request or a batch;
+- list requests and inspect attempts;
+- get, cancel, and replay a request;
+- create, list, get, update, pause, resume, and delete schedules.
+
+The client owns Stormedo authentication, request serialization, response
+mapping, and stable SDK errors. Destination authorization headers remain part
+of the forwarded request and must never replace the Stormedo project token.
+
+Validate the response fields used by public models. Malformed remote data
+raises `StormedoError` with `invalid_response`, the HTTP status, and the API
+request ID. Ignore unknown additive fields. Serialize submission bodies once
+before retrying so the original body and idempotency key stay together.
+
+Schedule creation accepts the name, destination fields, and a language-native
+timing value directly. Cron and interval timing helpers keep the backend wire
+shape private. Interval helpers accept language-native durations and date
+values, then serialize seconds and RFC 3339 timestamps for the API.
+
+Single and batch sends use the same native timing inputs. JavaScript accepts
+duration objects and `Date`; Python accepts `timedelta` and timezone-aware
+`datetime`. Python batch items are typed `BatchRequest` values rather than raw
+dictionaries.
+
+Automatic idempotency keys and a bounded retry may make request submission safe
+against a transient network failure. They do not replace application-level
+business idempotency.
+
+## Delivery verification contract
+
+The verifier exposes two intentionally different operations:
+
+- `authenticateDelivery` or `authenticate_delivery` authenticates the
+  signature and trusted request context without checking body integrity;
+- `verifyDelivery` or `verify_delivery` performs the same authentication and
+  also verifies the SHA-256 digest of the exact raw body bytes.
+
+Callers choose one operation. They do not need to authenticate and then verify
+the same delivery. A successful authentication result reports unchecked
+payload integrity, while a successful verification result reports verified
+payload integrity.
+
+The caller supplies the expected public URL and HTTP method from trusted
+application configuration. Framework code must reject missing or duplicated
+Stormedo headers and capture raw bytes before JSON, form, or text parsing when
+complete verification is required.
+
+The SDK does not perform business side effects or provide durable request-ID
+deduplication. The receiving application must persist the validated request ID
+atomically with its business side effect. Committing the ID first can lose work after a crash.
+
+## JWKS discovery and caching
+
+For the production service, a verifier derives its trusted values from the
+project ID:
+
+```text
+issuer:   https://api.stormedo.com
+jwks_url: https://api.stormedo.com/projects/{project_id}/delivery-signing-keys/jwks.json
+```
+
+The verifier fetches signing keys automatically. Verifier instances with the
+same trusted JWKS URL share an in-memory cache inside the process. Python keeps
+separate synchronous caches and asynchronous caches per event loop. Reusing a
+verifier remains the simplest usage pattern, but repeated construction does
+not start with an empty cache.
+
+Normal request behavior is:
+
+1. The first delivery fetches the project JWKS.
+2. Deliveries signed by a cached key perform no JWKS request while the cache is
+   fresh.
+3. After expiry, the verifier revalidates with the cached `ETag` and can reuse
+   the keys after a `304 Not Modified` response.
+4. An unknown `kid` triggers one refresh for safe signing-key rotation when
+   the cooldown permits it. A key set fetched during the cooldown is not
+   fetched a second time, and verification fails if the key is still absent.
+
+Concurrent refreshes are coalesced or serialized within a shared cache. The
+cache is process-local and is not a distributed or persistent cache. The
+shared registry uses least-recently-used eviction and retains at most 128 JWKS
+URLs. Unknown-key refreshes have a 30-second cooldown per URL to prevent
+attacker-controlled key IDs from causing repeated network requests. Separate
+application processes and serverless cold starts have their own caches. The
+JWKS endpoint controls freshness through its cache headers.
+
+The verifier never accepts a key location supplied by a token. It accepts only
+the trusted project JWKS URL and enforces bounded response size, key count,
+timeout, redirect, transport, and Ed25519 key requirements. Custom JWKS URLs
+cannot contain credentials, a query, or a fragment. HTTPS is required except
+for loopback development.
+
+JavaScript's five-second deadline includes reading the JWKS body. Python uses
+a five-second HTTPX inactivity timeout per transport operation, so a download
+that keeps making progress can take longer than five seconds overall.
+
+## Cross-language consistency
+
+SDKs share behavior, error categories, security limits, and protocol meaning,
+but not necessarily identical method signatures. Naming, synchronous versus
+asynchronous APIs, byte types, dates, and error representation should remain
+idiomatic for the language.
+
+Framework-specific support stays thin. It should extract headers, preserve raw
+body bytes, determine a trusted expected URL, call the core verifier, and map
+errors into the framework response. Cryptography, JWKS caching, and claim
+validation remain in the language SDK core.

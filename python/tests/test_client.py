@@ -1,0 +1,546 @@
+import asyncio
+import json
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pytest
+
+from stormedo import (
+    AsyncStormedo,
+    BatchRequest,
+    Stormedo,
+    StormedoError,
+    cron_timing,
+    interval_timing,
+)
+
+ENQUEUED_REQUEST = {
+    "id": "req_123",
+    "project_id": "prj_123",
+    "replayed_from_request_id": None,
+    "status": "scheduled",
+    "scheduled_at": "2026-08-22T10:05:00Z",
+    "created_at": "2026-08-22T10:00:00Z",
+}
+
+
+def test_send_retries_once_without_changing_the_logical_request() -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx.ConnectError("connection reset", request=request)
+        return _api_response(ENQUEUED_REQUEST)
+
+    stormedo = Stormedo(
+        "sm_key_test_secret",
+        base_url="https://api.stormedo.test/",
+        _transport=httpx.MockTransport(handler),
+    )
+    result = stormedo.send("https://example.com/webhook", body={"event": "created"})
+    stormedo.close()
+
+    assert result.id == "req_123"
+    assert len(calls) == 2
+    assert calls[0].headers["idempotency-key"] == calls[1].headers["idempotency-key"]
+    assert calls[0].content == calls[1].content
+
+
+def test_raw_send_keeps_stormedo_and_destination_credentials_separate() -> None:
+    captured: httpx.Request | None = None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured
+        captured = request
+        return _api_response(ENQUEUED_REQUEST)
+
+    stormedo = Stormedo(
+        "sm_key_test_secret",
+        base_url="https://api.stormedo.test/",
+        _transport=httpx.MockTransport(handler),
+    )
+    stormedo.send(
+        "https://example.com/events",
+        raw_body=b"event=created",
+        content_type="application/x-www-form-urlencoded",
+        headers={"Authorization": "Bearer destination-token"},
+        delay=timedelta(minutes=5),
+        timeout=timedelta(seconds=30),
+        max_attempts=3,
+    )
+    stormedo.close()
+
+    assert captured is not None
+    assert captured.headers["authorization"] == "Bearer sm_key_test_secret"
+    assert captured.headers["x-forward-authorization"] == "Bearer destination-token"
+    assert captured.headers["content-type"] == "application/x-www-form-urlencoded"
+    assert captured.url.params["retry"] == "2"
+    assert captured.url.params["delay"] == "300s"
+    assert captured.url.params["timeout"] == "30s"
+    assert captured.content == b"event=created"
+
+
+def test_batch_requests_are_typed_and_normalized_before_submission() -> None:
+    captured: httpx.Request | None = None
+    deliver_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured
+        captured = request
+        return _api_response({"requests": [ENQUEUED_REQUEST]})
+
+    stormedo = Stormedo(
+        "sm_key_test_secret",
+        base_url="https://api.stormedo.test/",
+        _transport=httpx.MockTransport(handler),
+    )
+    stormedo.send_batch(
+        [
+            BatchRequest(
+                url="https://example.com/orders",
+                body={"order_id": "ord_123"},
+                deliver_at=deliver_at,
+                timeout=timedelta(seconds=30),
+                max_attempts=4,
+                idempotency_key="order-ord_123",
+            )
+        ],
+        idempotency_key="daily-orders",
+    )
+
+    assert captured is not None
+    assert json.loads(captured.content) == {
+        "requests": [
+            {
+                "url": "https://example.com/orders",
+                "body": {"order_id": "ord_123"},
+                "deliver_at": deliver_at.isoformat().replace("+00:00", "Z"),
+                "timeout": "30s",
+                "retry": {"max_attempts": 4, "backoff": "exponential"},
+                "idempotency_key": "order-ord_123",
+            }
+        ]
+    }
+    assert captured.headers["idempotency-key"] == "daily-orders"
+
+    with pytest.raises(ValueError):
+        stormedo.send_batch([])
+    with pytest.raises(ValueError):
+        stormedo.send_batch(
+            [
+                BatchRequest(
+                    url="https://example.com/first",
+                    idempotency_key="duplicate",
+                ),
+                BatchRequest(
+                    url="https://example.com/second",
+                    idempotency_key="duplicate",
+                ),
+            ]
+        )
+    stormedo.close()
+
+
+def test_structured_api_errors_are_preserved() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return _api_response(
+            None,
+            status=422,
+            error={
+                "code": "validation_error",
+                "message": "Please check your input and try again.",
+                "details": {"url": ["URL is invalid"]},
+            },
+        )
+
+    stormedo = Stormedo(
+        "sm_key_test_secret",
+        base_url="https://api.stormedo.test/",
+        _transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(StormedoError) as raised:
+        stormedo.send("not-a-url")
+    stormedo.close()
+
+    assert raised.value.code == "validation_error"
+    assert raised.value.status == 422
+    assert raised.value.request_id == "server-request-id"
+    assert raised.value.details == {"url": ["URL is invalid"]}
+
+
+def test_delete_schedule_accepts_a_successful_empty_response() -> None:
+    captured_method: str | None = None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured_method
+        captured_method = request.method
+        return httpx.Response(204)
+
+    stormedo = Stormedo(
+        "sm_key_test_secret",
+        base_url="https://api.stormedo.test/",
+        _transport=httpx.MockTransport(handler),
+    )
+    stormedo.delete_schedule("sch_123")
+    stormedo.close()
+
+    assert captured_method == "DELETE"
+
+
+def test_create_schedule_uses_native_timing_and_flat_request_fields() -> None:
+    captured: httpx.Request | None = None
+    starts_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured
+        captured = request
+        return _api_response(
+            {
+                "id": "sch_123",
+                "name": "sync-inventory",
+                "timing": {
+                    "type": "interval",
+                    "every_seconds": 900,
+                    "starts_at": starts_at.isoformat().replace("+00:00", "Z"),
+                },
+                "status": "active",
+                "url": "https://example.com/inventory/sync",
+                "retry": 3,
+                "next_run_at": starts_at.isoformat().replace("+00:00", "Z"),
+                "last_run_at": None,
+                "last_run_outcome": None,
+                "created_at": "2026-08-22T10:00:00Z",
+                "updated_at": "2026-08-22T10:00:00Z",
+            },
+            status=201,
+        )
+
+    stormedo = Stormedo(
+        "sm_key_test_secret",
+        base_url="https://api.stormedo.test/",
+        _transport=httpx.MockTransport(handler),
+    )
+    stormedo.create_schedule(
+        name="sync-inventory",
+        timing=interval_timing(timedelta(minutes=15), starts_at=starts_at),
+        url="https://example.com/inventory/sync",
+        body={"full_sync": True},
+        max_attempts=4,
+    )
+    stormedo.close()
+
+    assert captured is not None
+    assert json.loads(captured.content) == {
+        "name": "sync-inventory",
+        "timing": {
+            "type": "interval",
+            "every_seconds": 900,
+            "starts_at": starts_at.isoformat().replace("+00:00", "Z"),
+        },
+        "request": {
+            "url": "https://example.com/inventory/sync",
+            "body": {"full_sync": True},
+            "retry": 3,
+        },
+    }
+
+
+def test_schedule_timing_rejects_invalid_values() -> None:
+    with pytest.raises(TypeError):
+        interval_timing(15)
+    with pytest.raises(ValueError):
+        interval_timing(timedelta(seconds=90))
+    with pytest.raises(ValueError):
+        cron_timing("0 * *", "UTC")
+
+
+def test_async_client_retries_without_changing_the_logical_request() -> None:
+    calls: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx.ConnectError("connection reset", request=request)
+        return _api_response(ENQUEUED_REQUEST)
+
+    async def exercise() -> None:
+        stormedo = AsyncStormedo(
+            "sm_key_test_secret",
+            base_url="https://api.stormedo.test/",
+            _transport=httpx.MockTransport(handler),
+        )
+        result = await stormedo.send(
+            "https://example.com/webhook", body={"event": "created"}
+        )
+        await stormedo.aclose()
+        assert result.id == "req_123"
+
+    asyncio.run(exercise())
+
+    assert len(calls) == 2
+    assert calls[0].headers["idempotency-key"] == calls[1].headers["idempotency-key"]
+    assert calls[0].content == calls[1].content
+
+
+def _api_response(
+    data: object,
+    *,
+    status: int = 202,
+    error: object | None = None,
+) -> httpx.Response:
+    return httpx.Response(
+        status,
+        json={
+            "success": error is None,
+            "data": data,
+            "error": error,
+            "meta": None,
+            "request_id": "server-request-id",
+        },
+    )
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("operation", ["send", "batch", "schedule"])
+def test_retries_snapshot_nested_caller_input(asynchronous, operation):
+    body = {"event": {"name": "initial"}}
+    calls = []
+    schedule = {
+        "id": "sch_test",
+        "name": "test",
+        "timing": {"type": "cron", "expression": "0 * * * *", "timezone": "UTC"},
+        "status": "active",
+        "url": "https://receiver.example/hook",
+        "retry": 0,
+        "next_run_at": None,
+        "last_run_at": None,
+        "last_run_outcome": None,
+        "created_at": "2026-09-13T00:00:00Z",
+        "updated_at": "2026-09-13T00:00:00Z",
+    }
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            body["event"]["name"] = "changed"
+            raise httpx.ReadError("lost acknowledgement")
+        data = (
+            {"requests": [ENQUEUED_REQUEST]}
+            if operation == "batch"
+            else schedule
+            if operation == "schedule"
+            else ENQUEUED_REQUEST
+        )
+        return _api_response(data)
+
+    def submit(client):
+        if operation == "batch":
+            return client.send_batch(
+                [BatchRequest(url="https://receiver.example/hook", body=body)]
+            )
+        if operation == "schedule":
+            return client.create_schedule(
+                name="test",
+                timing=cron_timing("0 * * * *", "UTC"),
+                url="https://receiver.example/hook",
+                body=body,
+            )
+        return client.send("https://receiver.example/hook", body=body)
+
+    async def run_async():
+        client = AsyncStormedo("test-token", _transport=httpx.MockTransport(handler))
+        try:
+            await submit(client)
+        finally:
+            await client.aclose()
+
+    if asynchronous:
+        asyncio.run(run_async())
+    else:
+        client = Stormedo("test-token", _transport=httpx.MockTransport(handler))
+        try:
+            submit(client)
+        finally:
+            client.close()
+    assert len(calls) == 2
+    assert calls[0].headers["idempotency-key"] == calls[1].headers["idempotency-key"]
+    assert calls[0].content == calls[1].content
+    assert b'"initial"' in calls[1].content
+
+
+REQUEST_SUMMARY = {
+    "id": "req_test",
+    "replayed_from_request_id": None,
+    "schedule_id": None,
+    "url": "https://receiver.example/hook",
+    "method": "POST",
+    "queue": "default",
+    "status": "queued",
+    "scheduled_at": None,
+    "created_at": "2026-09-13T00:00:00Z",
+    "started_at": None,
+    "completed_at": None,
+}
+RETRY_DECISION = {
+    "reason": "network_error",
+    "retry_after_raw": None,
+    "retry_after_truncated": False,
+    "retry_after_escaped": False,
+    "retry_after_status": None,
+    "retry_after_delay_ms": None,
+    "backoff_delay_ms": 1000,
+    "selected_delay_ms": 1000,
+    "delay_source": "exponential_backoff",
+    "next_attempt_at": "2026-09-13T00:00:01Z",
+    "future_field": True,
+}
+REQUEST_ATTEMPT = {
+    "attempt_number": 1,
+    "status": "failed",
+    "response_status_code": None,
+    "error_message": None,
+    "duration_ms": 10,
+    "started_at": "2026-09-13T00:00:00Z",
+    "completed_at": "2026-09-13T00:00:00Z",
+    "retry": RETRY_DECISION,
+    "future_field": True,
+}
+REQUEST_DETAIL = {
+    **REQUEST_SUMMARY,
+    "max_attempts": 3,
+    "timeout_seconds": 50,
+    "metadata": {},
+    "content_type": None,
+    "headers": {},
+    "updated_at": "2026-09-13T00:00:00Z",
+    "cancelled_at": None,
+    "attempts": [REQUEST_ATTEMPT],
+    "future_field": True,
+}
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_additive_response_fields_are_ignored(asynchronous):
+    responses = iter(
+        [
+            {
+                "items": [{**REQUEST_SUMMARY, "future_field": True}],
+                "next_cursor": None,
+                "history_retention_days": 7,
+                "history_cutoff_at": "2026-09-06T00:00:00Z",
+                "has_hidden_history": False,
+                "future_field": True,
+            },
+            REQUEST_DETAIL,
+            {
+                "id": "req_test",
+                "status": "cancellation_requested",
+                "future_field": True,
+            },
+        ]
+    )
+    transport = httpx.MockTransport(lambda request: _api_response(next(responses)))
+
+    def verify(page, detail, cancellation):
+        assert page.items[0].id == "req_test"
+        assert detail.attempts[0].retry.reason == "network_error"
+        assert cancellation.status == "cancellation_requested"
+
+    async def run_async():
+        client = AsyncStormedo("test-token", _transport=transport)
+        try:
+            verify(
+                await client.list_requests(),
+                await client.get_request("req_test"),
+                await client.cancel_request("req_test"),
+            )
+        finally:
+            await client.aclose()
+
+    if asynchronous:
+        asyncio.run(run_async())
+    else:
+        client = Stormedo("test-token", _transport=transport)
+        try:
+            verify(
+                client.list_requests(),
+                client.get_request("req_test"),
+                client.cancel_request("req_test"),
+            )
+        finally:
+            client.close()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    "operation,data",
+    [
+        ("send", {}),
+        ("send", {**ENQUEUED_REQUEST, "id": 7}),
+        ("list_requests", {"items": {}}),
+        ("list_request_attempts", [{**REQUEST_ATTEMPT, "duration_ms": True}]),
+        (
+            "get_request",
+            {
+                **REQUEST_DETAIL,
+                "attempts": [
+                    {
+                        **REQUEST_ATTEMPT,
+                        "retry": {**RETRY_DECISION, "selected_delay_ms": "wrong"},
+                    }
+                ],
+            },
+        ),
+        ("cancel_request", {"id": "req_test", "status": True}),
+        ("get_schedule", {"request": {}}),
+    ],
+)
+def test_invalid_remote_data_preserves_sdk_error_context(asynchronous, operation, data):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(
+            202,
+            json={
+                "success": True,
+                "data": data,
+                "error": None,
+                "request_id": "api_invalid",
+            },
+        )
+
+    args = (
+        ("https://receiver.example/hook",)
+        if operation == "send"
+        else ()
+        if operation == "list_requests"
+        else ("resource_test",)
+    )
+
+    def check(error):
+        assert error.value.code == "invalid_response"
+        assert error.value.status == 202
+        assert error.value.request_id == "api_invalid"
+
+    async def run_async():
+        client = AsyncStormedo("test-token", _transport=httpx.MockTransport(handler))
+        try:
+            with pytest.raises(StormedoError) as error:
+                await getattr(client, operation)(*args)
+            check(error)
+        finally:
+            await client.aclose()
+
+    if asynchronous:
+        asyncio.run(run_async())
+    else:
+        client = Stormedo("test-token", _transport=httpx.MockTransport(handler))
+        try:
+            with pytest.raises(StormedoError) as error:
+                getattr(client, operation)(*args)
+            check(error)
+        finally:
+            client.close()
+    assert len(calls) == 1

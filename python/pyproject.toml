@@ -1,0 +1,30 @@
+[project]
+name = "stormedo"
+version = "0.1.0a0"
+description = "Send durable HTTP requests and verify Stormedo deliveries"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Stormedo", email = "dev@stormedo.com" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "cryptography>=50.0.0",
+    "httpx>=0.28.1",
+    "typing-extensions>=4.4",
+]
+
+[project.urls]
+Homepage = "https://stormedo.com"
+Documentation = "https://stormedo.com/docs/sdks/python/"
+Source = "https://github.com/stormedo/sdk/tree/main/python"
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
