@@ -1,0 +1,57 @@
+{
+  "result": "passed",
+  "checked_at": "2026-10-22T17:11:42.038Z",
+  "source_commit": "047a506f82e3700138858e80dc372717e1b97336",
+  "ci_url": "https://github.com/stormedo/sdk/actions/runs/39817707174",
+  "api_base_url": "https://api.stormedo.com",
+  "versions": {
+    "javascript": "0.1.0-rc.1",
+    "python": "0.1.0rc1"
+  },
+  "artifact_sha256": {
+    "stormedo-sdk-0.1.0-rc.1.tgz": "059d270f50cb6b2e50840b2bb354141edf68ed4de40ee395ef2a39e193cd9260",
+    "stormedo-0.1.0rc1.tar.gz": "02969faef3a293f2d61d7af3d87300756521476522f757367ea69f5d76d8589e",
+    "stormedo-0.1.0rc1-py3-none-any.whl": "232744ba8a0ab6b7f74cc4117253ce76b0912cc89fd83cc025ebaa1396923804"
+  },
+  "checks": [
+    "real_service_delivery",
+    "automatic_project_jwks_discovery",
+    "signature_and_received_body_verified",
+    "changed_body_rejected",
+    "changed_url_rejected",
+    "changed_method_rejected",
+    "changed_request_id_rejected",
+    "project_api_key_not_forwarded",
+    "request_and_attempt_reads_in_both_sdks"
+  ],
+  "deliveries": [
+    {
+      "sender": "javascript",
+      "body_type": "json",
+      "body_bytes": 105,
+      "status": "succeeded",
+      "attempts": 1,
+      "http_status": 200,
+      "verified_by": [
+        "javascript",
+        "python"
+      ],
+      "negative_checks_per_verifier": 4
+    },
+    {
+      "sender": "python",
+      "body_type": "binary",
+      "body_bytes": 10,
+      "status": "succeeded",
+      "attempts": 1,
+      "http_status": 200,
+      "verified_by": [
+        "javascript",
+        "python"
+      ],
+      "negative_checks_per_verifier": 4
+    }
+  ],
+  "temporary_receiver_stopped": true,
+  "temporary_tunnel_stopped": true
+}
