@@ -17,6 +17,7 @@ application checkout needs `git submodule update --init sdks` to fetch it.
 Application builds and deployments do not need the SDK submodule.
 
 The SDK repository uses local Git identity `Stormedo <dev@stormedo.com>`.
+Set it for each new checkout using the commands in the root README.
 Keep brand commit attribution, package metadata, registry profiles, and
 repository links consistent. Inspect actual package archives for personal
 names, addresses, local paths, and links before uploading. Use accurate

@@ -8,6 +8,17 @@ It can also be checked out as the `sdks/` submodule of the private application
 repository. Commit and push SDK changes from this directory; the application
 repository records only the SDK commit it uses.
 
+For each new SDK checkout, set its local commit identity before committing:
+
+```bash
+git config --local user.name Stormedo
+git config --local user.email dev@stormedo.com
+```
+
+Run these commands inside the SDK directory. Local Git settings are not
+copied when cloning a repository. Authentication for pushes is separate from
+the author and committer recorded in Git history.
+
 Each language SDK exposes the same core Stormedo concepts using idiomatic
 language types. Framework integrations remain thin examples built on the core
 language SDK instead of separate packages.
