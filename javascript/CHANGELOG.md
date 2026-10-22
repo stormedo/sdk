@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-rc.1
+
+- Prepare the initial public release candidate with request and schedule APIs and signed-delivery verification.
 
 - Keep the JWKS timeout active through response-body reading and release failed downloads.
 - Retry interrupted API response downloads with the same submission body and idempotency key.
