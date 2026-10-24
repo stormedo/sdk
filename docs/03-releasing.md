@@ -12,9 +12,17 @@ after registry setup.
 
 The application checks out this repository as its `sdks/` submodule. SDK
 commits and pushes happen here. After pushing an SDK commit, stage `sdks`
-in the application repository to record its new revision there. A fresh
-application checkout needs `git submodule update --init sdks` to fetch it.
-Application builds and deployments do not need the SDK submodule.
+in the application repository to record its new revision there. Fresh
+application checkouts skip this submodule by default because application
+builds and deployments do not need it. When working on SDKs or running the
+local receiver example checks, fetch it from the application root with:
+
+```bash
+git submodule update --init --checkout sdks
+```
+
+The explicit `--checkout` overrides the application's `update = none` setting.
+Standalone SDK checkouts and their CI and release workflows are unaffected.
 
 The SDK repository uses local Git identity `Stormedo <dev@stormedo.com>`.
 Set it for each new checkout using the commands in the root README.
