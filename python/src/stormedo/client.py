@@ -1030,7 +1030,7 @@ def _map_retry(value: object) -> RequestRetryDecision:
     return RequestRetryDecision(
         reason=_choice(
             data["reason"],
-            ("network_error", "http_408", "http_429", "http_5xx"),
+            ("network_error", "timeout", "http_408", "http_429", "http_5xx"),
         ),
         retry_after_raw=_nullable(data["retry_after_raw"], _string),
         retry_after_truncated=_boolean(data["retry_after_truncated"]),

@@ -221,6 +221,40 @@ test("accepts additive response fields while validating nested attempts", async 
 	);
 });
 
+test("parses attempts that retried after a timeout", async (t) => {
+	t.mock.method(globalThis, "fetch", async () =>
+		Response.json(
+			envelope([
+				{
+					attempt_number: 1,
+					status: "failed",
+					response_status_code: null,
+					error_message: "request timed out after 10000 ms",
+					duration_ms: 10_000,
+					started_at: "2026-09-13T00:00:00Z",
+					completed_at: "2026-09-13T00:00:10Z",
+					retry: {
+						reason: "timeout",
+						retry_after_raw: null,
+						retry_after_truncated: false,
+						retry_after_escaped: false,
+						retry_after_status: null,
+						retry_after_delay_ms: null,
+						backoff_delay_ms: 1000,
+						selected_delay_ms: 1000,
+						delay_source: "exponential_backoff",
+						next_attempt_at: "2026-09-13T00:00:11Z",
+					},
+				},
+			]),
+		),
+	);
+	const [attempt] = await new Stormedo("test-token").listRequestAttempts(
+		"req_test",
+	);
+	assert.equal(attempt.retry?.reason, "timeout");
+});
+
 test("bounds a shared JWKS body download and recovers on the next request", {
 	timeout: 10_000,
 }, async (t) => {

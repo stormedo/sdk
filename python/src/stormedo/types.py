@@ -146,7 +146,7 @@ class RequestCancellation:
 
 @dataclass(frozen=True, slots=True)
 class RequestRetryDecision:
-    reason: Literal["network_error", "http_408", "http_429", "http_5xx"]
+    reason: Literal["network_error", "timeout", "http_408", "http_429", "http_5xx"]
     retry_after_raw: str | None
     retry_after_truncated: bool
     retry_after_escaped: bool

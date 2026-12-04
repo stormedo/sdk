@@ -151,6 +151,9 @@ delivery.payloadIntegrity; // "verified"
 
 - Reject missing or duplicated `Stormedo-Signature` and
   `Stormedo-Request-Id` headers before calling the core verifier.
+- Treat `Stormedo-Attempt` and `Stormedo-Max-Attempts` as unsigned hints.
+  The signature does not cover them, so do not rely on them for security
+  decisions.
 - Supply the complete public destination URL from trusted configuration. Do not
   trust forwarded request headers unless the application has an explicit proxy
   trust boundary.

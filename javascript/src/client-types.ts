@@ -235,7 +235,12 @@ export interface RequestCancellation {
 }
 
 export interface RequestRetryDecision {
-	readonly reason: "network_error" | "http_408" | "http_429" | "http_5xx";
+	readonly reason:
+		| "network_error"
+		| "timeout"
+		| "http_408"
+		| "http_429"
+		| "http_5xx";
 	readonly retryAfterRaw: string | null;
 	readonly retryAfterTruncated: boolean;
 	readonly retryAfterEscaped: boolean;

@@ -1029,6 +1029,7 @@ function mapRetryDecision(value: unknown): RequestRetryDecision {
 	return {
 		reason: choice(retry.reason, [
 			"network_error",
+			"timeout",
 			"http_408",
 			"http_429",
 			"http_5xx",

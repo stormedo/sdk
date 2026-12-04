@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0rc2
+
+- Accept the `timeout` retry reason in request details and attempt history.
+- Document the unsigned `Stormedo-Attempt` and `Stormedo-Max-Attempts` delivery headers.
+
 ## 0.1.0rc1
 
 - Prepare the initial public release candidate with synchronous and asynchronous request and schedule APIs and signed-delivery verification.

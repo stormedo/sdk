@@ -472,6 +472,21 @@ def test_additive_response_fields_are_ignored(asynchronous):
             client.close()
 
 
+def test_attempts_accept_timeout_retry_reason():
+    attempt = {
+        **REQUEST_ATTEMPT,
+        "error_message": "request timed out after 10000 ms",
+        "retry": {**RETRY_DECISION, "reason": "timeout"},
+    }
+    transport = httpx.MockTransport(lambda request: _api_response([attempt]))
+    client = Stormedo("test-token", _transport=transport)
+    try:
+        attempts = client.list_request_attempts("req_test")
+    finally:
+        client.close()
+    assert attempts[0].retry.reason == "timeout"
+
+
 @pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize(
     "operation,data",

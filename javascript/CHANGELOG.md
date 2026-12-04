@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-rc.3
+
+- Accept the `timeout` retry reason in request details and attempt history.
+- Document the unsigned `Stormedo-Attempt` and `Stormedo-Max-Attempts` delivery headers.
+
 ## 0.1.0-rc.2
 
 - Prepare a release to validate npm trusted publishing through GitHub Actions. Runtime behavior is unchanged from 0.1.0-rc.1.
