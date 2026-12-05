@@ -168,12 +168,16 @@ export interface ScheduleSummary {
 	readonly id: string;
 	readonly name: string;
 	readonly timing: ScheduleTimingDefinition;
-	readonly status: "active" | "paused";
+	readonly status: "active" | "paused" | (string & {});
 	readonly url: string;
 	readonly maxAttempts: number;
 	readonly nextRunAt: string | null;
 	readonly lastRunAt: string | null;
-	readonly lastRunOutcome: "enqueued" | "skipped_usage_limit" | null;
+	readonly lastRunOutcome:
+		| "enqueued"
+		| "skipped_usage_limit"
+		| (string & {})
+		| null;
 	readonly createdAt: string;
 	readonly updatedAt: string;
 }
@@ -189,11 +193,15 @@ export interface ScheduleDetail {
 	readonly id: string;
 	readonly name: string;
 	readonly timing: ScheduleTimingDefinition;
-	readonly status: "active" | "paused";
+	readonly status: "active" | "paused" | (string & {});
 	readonly request: ScheduleRequestDefinition;
 	readonly nextRunAt: string | null;
 	readonly lastRunAt: string | null;
-	readonly lastRunOutcome: "enqueued" | "skipped_usage_limit" | null;
+	readonly lastRunOutcome:
+		| "enqueued"
+		| "skipped_usage_limit"
+		| (string & {})
+		| null;
 	readonly createdAt: string;
 	readonly updatedAt: string;
 }
@@ -202,7 +210,7 @@ export interface EnqueuedRequest {
 	readonly id: string;
 	readonly projectId: string;
 	readonly replayedFromRequestId: string | null;
-	readonly status: RequestStatus;
+	readonly status: RequestStatus | (string & {});
 	readonly scheduledAt: string | null;
 	readonly createdAt: string;
 }
@@ -212,9 +220,9 @@ export interface RequestSummary {
 	readonly replayedFromRequestId: string | null;
 	readonly scheduleId: string | null;
 	readonly url: string;
-	readonly method: RequestMethod;
+	readonly method: RequestMethod | (string & {});
 	readonly queue: string;
-	readonly status: RequestStatus;
+	readonly status: RequestStatus | (string & {});
 	readonly scheduledAt: string | null;
 	readonly createdAt: string;
 	readonly startedAt: string | null;
@@ -231,7 +239,7 @@ export interface RequestListPage {
 
 export interface RequestCancellation {
 	readonly id: string;
-	readonly status: "cancellation_requested" | "cancelled";
+	readonly status: "cancellation_requested" | "cancelled" | (string & {});
 }
 
 export interface RequestRetryDecision {
@@ -240,21 +248,30 @@ export interface RequestRetryDecision {
 		| "timeout"
 		| "http_408"
 		| "http_429"
-		| "http_5xx";
+		| "http_5xx"
+		| (string & {});
 	readonly retryAfterRaw: string | null;
 	readonly retryAfterTruncated: boolean;
 	readonly retryAfterEscaped: boolean;
-	readonly retryAfterStatus: "valid" | "invalid" | "capped" | null;
+	readonly retryAfterStatus:
+		| "valid"
+		| "invalid"
+		| "capped"
+		| (string & {})
+		| null;
 	readonly retryAfterDelayMs: number | null;
 	readonly backoffDelayMs: number;
 	readonly selectedDelayMs: number;
-	readonly delaySource: "exponential_backoff" | "retry_after";
+	readonly delaySource:
+		| "exponential_backoff"
+		| "retry_after"
+		| (string & {});
 	readonly nextAttemptAt: string;
 }
 
 export interface RequestAttempt {
 	readonly attemptNumber: number;
-	readonly status: "succeeded" | "failed";
+	readonly status: "succeeded" | "failed" | (string & {});
 	readonly responseStatusCode: number | null;
 	readonly errorMessage: string | null;
 	readonly durationMs: number;
@@ -268,14 +285,14 @@ export interface RequestDetail {
 	readonly replayedFromRequestId: string | null;
 	readonly scheduleId: string | null;
 	readonly url: string;
-	readonly method: RequestMethod;
+	readonly method: RequestMethod | (string & {});
 	readonly maxAttempts: number;
 	readonly timeoutSeconds: number;
 	readonly queue: string;
 	readonly metadata: Readonly<Record<string, string>>;
 	readonly contentType: string | null;
 	readonly headers: Readonly<Record<string, string>>;
-	readonly status: RequestStatus;
+	readonly status: RequestStatus | (string & {});
 	readonly scheduledAt: string | null;
 	readonly createdAt: string;
 	readonly updatedAt: string;

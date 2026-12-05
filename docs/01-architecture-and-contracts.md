@@ -48,8 +48,13 @@ of the forwarded request and must never replace the Stormedo project token.
 
 Validate the response fields used by public models. Malformed remote data
 raises `StormedoError` with `invalid_response`, the HTTP status, and the API
-request ID. Ignore unknown additive fields. Serialize submission bodies once
-before retrying so the original body and idempotency key stay together.
+request ID. Ignore unknown additive fields. Enum-like response fields, such as
+statuses, methods, retry reasons, and delay sources, accept any string so a new
+API value does not require an SDK release. Their types list the known values
+for editor completion, and callers must handle unknown values. A wrong JSON
+type still raises `invalid_response`. Schedule timing `type` stays strict
+because it selects the timing fields the SDK reads. Serialize submission bodies
+once before retrying so the original body and idempotency key stay together.
 
 Schedule creation accepts the name, destination fields, and a language-native
 timing value directly. Cron and interval timing helpers keep the backend wire

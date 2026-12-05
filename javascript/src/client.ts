@@ -911,15 +911,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const requestStatuses = [
-	"scheduled",
-	"queued",
-	"delivering",
-	"succeeded",
-	"failed",
-	"cancelled",
-] as const;
-
 function record(value: unknown): Record<string, unknown> {
 	if (!isRecord(value)) throw new TypeError("Expected an object.");
 	return value;
@@ -944,6 +935,8 @@ function boolean(value: unknown): boolean {
 function nullable<T>(value: unknown, read: (value: unknown) => T): T | null {
 	return value === null ? null : read(value);
 }
+// Use `choice` only for a discriminator that selects the response shape. Read
+// other enum-like fields with `string` so new API values do not break parsing.
 function choice<T extends string>(value: unknown, choices: readonly T[]): T {
 	if (typeof value !== "string" || !choices.includes(value as T))
 		throw new TypeError("Unexpected value.");
@@ -960,7 +953,7 @@ function mapEnqueuedRequest(value: unknown): EnqueuedRequest {
 		id: string(request.id),
 		projectId: string(request.project_id),
 		replayedFromRequestId: nullable(request.replayed_from_request_id, string),
-		status: choice(request.status, requestStatuses),
+		status: string(request.status),
 		scheduledAt: nullable(request.scheduled_at, string),
 		createdAt: string(request.created_at),
 	};
@@ -985,9 +978,9 @@ function mapRequestSummary(value: unknown): RequestSummary {
 		replayedFromRequestId: nullable(request.replayed_from_request_id, string),
 		scheduleId: nullable(request.schedule_id, string),
 		url: string(request.url),
-		method: choice(request.method, ["GET", "POST", "PUT", "PATCH", "DELETE"]),
+		method: string(request.method),
 		queue: string(request.queue),
-		status: choice(request.status, requestStatuses),
+		status: string(request.status),
 		scheduledAt: nullable(request.scheduled_at, string),
 		createdAt: string(request.created_at),
 		startedAt: nullable(request.started_at, string),
@@ -1015,7 +1008,7 @@ function mapRequestAttempt(value: unknown): RequestAttempt {
 	const attempt = record(value);
 	return {
 		attemptNumber: integer(attempt.attempt_number),
-		status: choice(attempt.status, ["succeeded", "failed"]),
+		status: string(attempt.status),
 		responseStatusCode: nullable(attempt.response_status_code, integer),
 		errorMessage: nullable(attempt.error_message, string),
 		durationMs: integer(attempt.duration_ms),
@@ -1027,26 +1020,15 @@ function mapRequestAttempt(value: unknown): RequestAttempt {
 function mapRetryDecision(value: unknown): RequestRetryDecision {
 	const retry = record(value);
 	return {
-		reason: choice(retry.reason, [
-			"network_error",
-			"timeout",
-			"http_408",
-			"http_429",
-			"http_5xx",
-		]),
+		reason: string(retry.reason),
 		retryAfterRaw: nullable(retry.retry_after_raw, string),
 		retryAfterTruncated: boolean(retry.retry_after_truncated),
 		retryAfterEscaped: boolean(retry.retry_after_escaped),
-		retryAfterStatus: nullable(retry.retry_after_status, (value) =>
-			choice(value, ["valid", "invalid", "capped"]),
-		),
+		retryAfterStatus: nullable(retry.retry_after_status, string),
 		retryAfterDelayMs: nullable(retry.retry_after_delay_ms, integer),
 		backoffDelayMs: integer(retry.backoff_delay_ms),
 		selectedDelayMs: integer(retry.selected_delay_ms),
-		delaySource: choice(retry.delay_source, [
-			"exponential_backoff",
-			"retry_after",
-		]),
+		delaySource: string(retry.delay_source),
 		nextAttemptAt: string(retry.next_attempt_at),
 	};
 }
@@ -1054,7 +1036,7 @@ function mapCancellation(value: unknown): RequestCancellation {
 	const result = record(value);
 	return {
 		id: string(result.id),
-		status: choice(result.status, ["cancellation_requested", "cancelled"]),
+		status: string(result.status),
 	};
 }
 function scheduleFields(schedule: Record<string, unknown>) {
@@ -1062,12 +1044,10 @@ function scheduleFields(schedule: Record<string, unknown>) {
 		id: string(schedule.id),
 		name: string(schedule.name),
 		timing: mapScheduleTiming(schedule.timing),
-		status: choice(schedule.status, ["active", "paused"] as const),
+		status: string(schedule.status),
 		nextRunAt: nullable(schedule.next_run_at, string),
 		lastRunAt: nullable(schedule.last_run_at, string),
-		lastRunOutcome: nullable(schedule.last_run_outcome, (value) =>
-			choice(value, ["enqueued", "skipped_usage_limit"] as const),
-		),
+		lastRunOutcome: nullable(schedule.last_run_outcome, string),
 		createdAt: string(schedule.created_at),
 		updatedAt: string(schedule.updated_at),
 	};

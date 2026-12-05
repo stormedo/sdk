@@ -221,38 +221,73 @@ test("accepts additive response fields while validating nested attempts", async 
 	);
 });
 
-test("parses attempts that retried after a timeout", async (t) => {
+test("preserves unknown enum values but rejects wrong types", async (t) => {
+	const retry = {
+		reason: "dns_failure",
+		retry_after_raw: null,
+		retry_after_truncated: false,
+		retry_after_escaped: false,
+		retry_after_status: "ignored",
+		retry_after_delay_ms: null,
+		backoff_delay_ms: 1000,
+		selected_delay_ms: 1000,
+		delay_source: "rate_limit",
+		next_attempt_at: "2026-09-13T00:00:11Z",
+	};
+	const attempt = {
+		attempt_number: 1,
+		status: "skipped",
+		response_status_code: null,
+		error_message: null,
+		duration_ms: 0,
+		started_at: "2026-09-13T00:00:00Z",
+		completed_at: "2026-09-13T00:00:00Z",
+		retry,
+	};
+	const detail = {
+		id: "req_test",
+		replayed_from_request_id: null,
+		schedule_id: null,
+		url: "https://receiver.example/hook",
+		method: "HEAD",
+		queue: "default",
+		status: "expired",
+		scheduled_at: null,
+		created_at: "2026-09-13T00:00:00Z",
+		started_at: null,
+		completed_at: null,
+		max_attempts: 3,
+		timeout_seconds: 50,
+		metadata: {},
+		content_type: null,
+		headers: {},
+		updated_at: "2026-09-13T00:00:00Z",
+		cancelled_at: null,
+		attempts: [attempt],
+	};
+	let responseData = detail;
 	t.mock.method(globalThis, "fetch", async () =>
-		Response.json(
-			envelope([
-				{
-					attempt_number: 1,
-					status: "failed",
-					response_status_code: null,
-					error_message: "request timed out after 10000 ms",
-					duration_ms: 10_000,
-					started_at: "2026-09-13T00:00:00Z",
-					completed_at: "2026-09-13T00:00:10Z",
-					retry: {
-						reason: "timeout",
-						retry_after_raw: null,
-						retry_after_truncated: false,
-						retry_after_escaped: false,
-						retry_after_status: null,
-						retry_after_delay_ms: null,
-						backoff_delay_ms: 1000,
-						selected_delay_ms: 1000,
-						delay_source: "exponential_backoff",
-						next_attempt_at: "2026-09-13T00:00:11Z",
-					},
-				},
-			]),
-		),
+		Response.json(envelope(responseData)),
 	);
-	const [attempt] = await new Stormedo("test-token").listRequestAttempts(
-		"req_test",
-	);
-	assert.equal(attempt.retry?.reason, "timeout");
+	const sdk = new Stormedo("test-token");
+	const result = await sdk.getRequest("req_test");
+	assert.equal(result.status, "expired");
+	assert.equal(result.method, "HEAD");
+	assert.equal(result.attempts[0].status, "skipped");
+	assert.equal(result.attempts[0].retry?.reason, "dns_failure");
+	assert.equal(result.attempts[0].retry?.retryAfterStatus, "ignored");
+	assert.equal(result.attempts[0].retry?.delaySource, "rate_limit");
+	for (const reason of [7, null]) {
+		responseData = {
+			...detail,
+			attempts: [{ ...attempt, retry: { ...retry, reason } }],
+		};
+		await assert.rejects(
+			sdk.getRequest("req_test"),
+			(error) =>
+				error instanceof StormedoError && error.code === "invalid_response",
+		);
+	}
 });
 
 test("bounds a shared JWKS body download and recovers on the next request", {

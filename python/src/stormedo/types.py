@@ -109,7 +109,7 @@ class EnqueuedRequest:
     id: str
     project_id: str
     replayed_from_request_id: str | None
-    status: RequestStatus
+    status: RequestStatus | str
     scheduled_at: str | None
     created_at: str
 
@@ -120,9 +120,9 @@ class RequestSummary:
     replayed_from_request_id: str | None
     schedule_id: str | None
     url: str
-    method: RequestMethod
+    method: RequestMethod | str
     queue: str
-    status: RequestStatus
+    status: RequestStatus | str
     scheduled_at: str | None
     created_at: str
     started_at: str | None
@@ -141,27 +141,29 @@ class RequestListPage:
 @dataclass(frozen=True, slots=True)
 class RequestCancellation:
     id: str
-    status: Literal["cancellation_requested", "cancelled"]
+    status: Literal["cancellation_requested", "cancelled"] | str
 
 
 @dataclass(frozen=True, slots=True)
 class RequestRetryDecision:
-    reason: Literal["network_error", "timeout", "http_408", "http_429", "http_5xx"]
+    reason: (
+        Literal["network_error", "timeout", "http_408", "http_429", "http_5xx"] | str
+    )
     retry_after_raw: str | None
     retry_after_truncated: bool
     retry_after_escaped: bool
-    retry_after_status: Literal["valid", "invalid", "capped"] | None
+    retry_after_status: Literal["valid", "invalid", "capped"] | str | None
     retry_after_delay_ms: int | None
     backoff_delay_ms: int
     selected_delay_ms: int
-    delay_source: Literal["exponential_backoff", "retry_after"]
+    delay_source: Literal["exponential_backoff", "retry_after"] | str
     next_attempt_at: str
 
 
 @dataclass(frozen=True, slots=True)
 class RequestAttempt:
     attempt_number: int
-    status: Literal["succeeded", "failed"]
+    status: Literal["succeeded", "failed"] | str
     response_status_code: int | None
     error_message: str | None
     duration_ms: int
@@ -176,14 +178,14 @@ class RequestDetail:
     replayed_from_request_id: str | None
     schedule_id: str | None
     url: str
-    method: RequestMethod
+    method: RequestMethod | str
     max_attempts: int
     timeout_seconds: int
     queue: str
     metadata: dict[str, str]
     content_type: str | None
     headers: dict[str, str]
-    status: RequestStatus
+    status: RequestStatus | str
     scheduled_at: str | None
     created_at: str
     updated_at: str
@@ -207,12 +209,12 @@ class ScheduleSummary:
     id: str
     name: str
     timing: ScheduleTimingDefinition
-    status: ScheduleStatus
+    status: ScheduleStatus | str
     url: str
     max_attempts: int
     next_run_at: str | None
     last_run_at: str | None
-    last_run_outcome: ScheduleRunOutcome | None
+    last_run_outcome: ScheduleRunOutcome | str | None
     created_at: str
     updated_at: str
 
@@ -230,11 +232,11 @@ class ScheduleDetail:
     id: str
     name: str
     timing: ScheduleTimingDefinition
-    status: ScheduleStatus
+    status: ScheduleStatus | str
     request: ScheduleRequestDefinition
     next_run_at: str | None
     last_run_at: str | None
-    last_run_outcome: ScheduleRunOutcome | None
+    last_run_outcome: ScheduleRunOutcome | str | None
     created_at: str
     updated_at: str
 

@@ -188,7 +188,13 @@ assert delivery.payload_integrity == "verified"
 ## Errors
 
 Stormedo API and network failures raise `StormedoError`. Use `code` for program
-logic and `request_id` when contacting Stormedo support.
+logic and `request_id` when contacting Stormedo support. A response that does
+not match the expected shape raises `StormedoError` with code
+`invalid_response`.
+
+New values may appear in enum fields such as `status`, `method`, and
+`retry.reason`. Their types list the known values, but handle unknown values,
+for example with a fallback branch.
 
 Verification failures raise `DeliveryVerificationError`. Use its `code` to
 handle the failure.

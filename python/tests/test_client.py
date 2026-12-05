@@ -472,19 +472,40 @@ def test_additive_response_fields_are_ignored(asynchronous):
             client.close()
 
 
-def test_attempts_accept_timeout_retry_reason():
-    attempt = {
-        **REQUEST_ATTEMPT,
-        "error_message": "request timed out after 10000 ms",
-        "retry": {**RETRY_DECISION, "reason": "timeout"},
+def test_unknown_enum_values_are_preserved_but_wrong_types_are_rejected():
+    retry = {
+        **RETRY_DECISION,
+        "reason": "dns_failure",
+        "retry_after_status": "ignored",
+        "delay_source": "rate_limit",
     }
-    transport = httpx.MockTransport(lambda request: _api_response([attempt]))
+    attempt = {**REQUEST_ATTEMPT, "status": "skipped", "retry": retry}
+    detail = {**REQUEST_DETAIL, "method": "HEAD", "status": "expired"}
+    responses = iter(
+        [
+            {**detail, "attempts": [attempt]},
+            *(
+                {**detail, "attempts": [{**attempt, "retry": {**retry, "reason": bad}}]}
+                for bad in (7, None)
+            ),
+        ]
+    )
+    transport = httpx.MockTransport(lambda request: _api_response(next(responses)))
     client = Stormedo("test-token", _transport=transport)
     try:
-        attempts = client.list_request_attempts("req_test")
+        result = client.get_request("req_test")
+        for _ in range(2):
+            with pytest.raises(StormedoError) as error:
+                client.get_request("req_test")
+            assert error.value.code == "invalid_response"
     finally:
         client.close()
-    assert attempts[0].retry.reason == "timeout"
+    assert result.status == "expired"
+    assert result.method == "HEAD"
+    assert result.attempts[0].status == "skipped"
+    assert result.attempts[0].retry.reason == "dns_failure"
+    assert result.attempts[0].retry.retry_after_status == "ignored"
+    assert result.attempts[0].retry.delay_source == "rate_limit"
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

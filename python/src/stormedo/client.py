@@ -971,10 +971,7 @@ def _map_enqueued(value: object) -> EnqueuedRequest:
         id=_string(data["id"]),
         project_id=_string(data["project_id"]),
         replayed_from_request_id=_nullable(data["replayed_from_request_id"], _string),
-        status=_choice(
-            data["status"],
-            ("scheduled", "queued", "delivering", "succeeded", "failed", "cancelled"),
-        ),
+        status=_string(data["status"]),
         scheduled_at=_nullable(data["scheduled_at"], _string),
         created_at=_string(data["created_at"]),
     )
@@ -987,15 +984,9 @@ def _map_request_summary(value: object) -> RequestSummary:
         replayed_from_request_id=_nullable(data["replayed_from_request_id"], _string),
         schedule_id=_nullable(data["schedule_id"], _string),
         url=_string(data["url"]),
-        method=_choice(
-            data["method"],
-            ("GET", "POST", "PUT", "PATCH", "DELETE"),
-        ),
+        method=_string(data["method"]),
         queue=_string(data["queue"]),
-        status=_choice(
-            data["status"],
-            ("scheduled", "queued", "delivering", "succeeded", "failed", "cancelled"),
-        ),
+        status=_string(data["status"]),
         scheduled_at=_nullable(data["scheduled_at"], _string),
         created_at=_string(data["created_at"]),
         started_at=_nullable(data["started_at"], _string),
@@ -1018,37 +1009,22 @@ def _map_request_cancellation(value: object) -> RequestCancellation:
     data = _as_dict(value)
     return RequestCancellation(
         id=_string(data["id"]),
-        status=_choice(
-            data["status"],
-            ("cancellation_requested", "cancelled"),
-        ),
+        status=_string(data["status"]),
     )
 
 
 def _map_retry(value: object) -> RequestRetryDecision:
     data = _as_dict(value)
     return RequestRetryDecision(
-        reason=_choice(
-            data["reason"],
-            ("network_error", "timeout", "http_408", "http_429", "http_5xx"),
-        ),
+        reason=_string(data["reason"]),
         retry_after_raw=_nullable(data["retry_after_raw"], _string),
         retry_after_truncated=_boolean(data["retry_after_truncated"]),
         retry_after_escaped=_boolean(data["retry_after_escaped"]),
-        retry_after_status=_nullable(
-            data["retry_after_status"],
-            lambda value: _choice(
-                value,
-                ("valid", "invalid", "capped"),
-            ),
-        ),
+        retry_after_status=_nullable(data["retry_after_status"], _string),
         retry_after_delay_ms=_nullable(data["retry_after_delay_ms"], _integer),
         backoff_delay_ms=_integer(data["backoff_delay_ms"]),
         selected_delay_ms=_integer(data["selected_delay_ms"]),
-        delay_source=_choice(
-            data["delay_source"],
-            ("exponential_backoff", "retry_after"),
-        ),
+        delay_source=_string(data["delay_source"]),
         next_attempt_at=_string(data["next_attempt_at"]),
     )
 
@@ -1057,10 +1033,7 @@ def _map_request_attempt(value: object) -> RequestAttempt:
     data = _as_dict(value)
     return RequestAttempt(
         attempt_number=_integer(data["attempt_number"]),
-        status=_choice(
-            data["status"],
-            ("succeeded", "failed"),
-        ),
+        status=_string(data["status"]),
         response_status_code=_nullable(data["response_status_code"], _integer),
         error_message=_nullable(data["error_message"], _string),
         duration_ms=_integer(data["duration_ms"]),
@@ -1077,20 +1050,14 @@ def _map_request_detail(value: object) -> RequestDetail:
         replayed_from_request_id=_nullable(data["replayed_from_request_id"], _string),
         schedule_id=_nullable(data["schedule_id"], _string),
         url=_string(data["url"]),
-        method=_choice(
-            data["method"],
-            ("GET", "POST", "PUT", "PATCH", "DELETE"),
-        ),
+        method=_string(data["method"]),
         max_attempts=_integer(data["max_attempts"]),
         timeout_seconds=_integer(data["timeout_seconds"]),
         queue=_string(data["queue"]),
         metadata=_string_map(data["metadata"]),
         content_type=_nullable(data["content_type"], _string),
         headers=_string_map(data["headers"]),
-        status=_choice(
-            data["status"],
-            ("scheduled", "queued", "delivering", "succeeded", "failed", "cancelled"),
-        ),
+        status=_string(data["status"]),
         scheduled_at=_nullable(data["scheduled_at"], _string),
         created_at=_string(data["created_at"]),
         updated_at=_string(data["updated_at"]),
@@ -1107,21 +1074,12 @@ def _map_schedule_summary(value: object) -> ScheduleSummary:
         id=_string(data["id"]),
         name=_string(data["name"]),
         timing=_map_timing(data["timing"]),
-        status=_choice(
-            data["status"],
-            ("active", "paused"),
-        ),
+        status=_string(data["status"]),
         url=_string(data["url"]),
         max_attempts=_integer(data["retry"]) + 1,
         next_run_at=_nullable(data["next_run_at"], _string),
         last_run_at=_nullable(data["last_run_at"], _string),
-        last_run_outcome=_nullable(
-            data["last_run_outcome"],
-            lambda value: _choice(
-                value,
-                ("enqueued", "skipped_usage_limit"),
-            ),
-        ),
+        last_run_outcome=_nullable(data["last_run_outcome"], _string),
         created_at=_string(data["created_at"]),
         updated_at=_string(data["updated_at"]),
     )
@@ -1133,20 +1091,11 @@ def _map_schedule_detail(value: object) -> ScheduleDetail:
         id=_string(data["id"]),
         name=_string(data["name"]),
         timing=_map_timing(data["timing"]),
-        status=_choice(
-            data["status"],
-            ("active", "paused"),
-        ),
+        status=_string(data["status"]),
         request=_map_schedule_request(data["request"]),
         next_run_at=_nullable(data["next_run_at"], _string),
         last_run_at=_nullable(data["last_run_at"], _string),
-        last_run_outcome=_nullable(
-            data["last_run_outcome"],
-            lambda value: _choice(
-                value,
-                ("enqueued", "skipped_usage_limit"),
-            ),
-        ),
+        last_run_outcome=_nullable(data["last_run_outcome"], _string),
         created_at=_string(data["created_at"]),
         updated_at=_string(data["updated_at"]),
     )
@@ -1266,6 +1215,8 @@ def _nullable(value: object, read: Callable[[object], _Result]) -> _Result | Non
     return None if value is None else read(value)
 
 
+# Use _choice only for a discriminator that selects the response shape. Read
+# other enum-like fields with _string so new API values do not break parsing.
 def _choice(value: object, choices: tuple[str, ...]) -> Any:
     if not isinstance(value, str) or value not in choices:
         raise ValueError("Unexpected response value")

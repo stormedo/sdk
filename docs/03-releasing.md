@@ -59,6 +59,9 @@ For each release:
    `main`. They rerun SDK CI, verify downloaded artifact checksums, and
    publish only the exact verified distribution for the selected version.
    JavaScript prereleases use npm's `next` tag; stable versions use `latest`.
+   A stable publish does not move `next`, so afterward run
+   `npm dist-tag add @stormedo/sdk@VERSION next` as `stormedo-publisher` to
+   keep `next` from installing an older prerelease.
    Python prereleases use the appropriate PEP 440 version. Avoid wildcard
    uploads that could include an older local build.
 6. Install the registry version in a fresh consumer and verify its imports

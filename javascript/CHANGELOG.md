@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0
+
+First stable release for public use. It includes:
+
+- Request APIs to send one request or a batch, list requests and attempts, and get, cancel, or replay a request.
+- Schedule APIs to create, list, get, update, pause, resume, and delete cron and interval schedules.
+- Delivery verification with `authenticateDelivery` and `verifyDelivery`, automatic project JWKS discovery, and a shared in-memory key cache.
+- `StormedoError` and `DeliveryVerificationError` with stable error codes, including `invalid_response` for malformed API data.
+
+Changes since 0.1.0-rc.3:
+
+- Accept unknown values in enum-like response fields instead of raising `invalid_response`. This covers request `status` and `method`, attempt `status`, retry `reason`, `retryAfterStatus`, and `delaySource`, cancellation `status`, and schedule `status` and `lastRunOutcome`. Types keep the known values for editor completion and also allow any string, so exhaustive `switch` statements need a `default` branch. Wrong JSON types still raise `invalid_response`.
+
 ## 0.1.0-rc.3
 
 - Accept the `timeout` retry reason in request details and attempt history.
