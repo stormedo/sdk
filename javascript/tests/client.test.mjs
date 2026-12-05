@@ -73,6 +73,7 @@ test("keeps Stormedo credentials separate from raw destination credentials", asy
 		headers: { Authorization: "Bearer destination-token" },
 		delay: { minutes: 5 },
 		timeout: { seconds: 30 },
+		maxAttempts: 3,
 	});
 
 	const headers = new Headers(call.init.headers);
@@ -89,6 +90,8 @@ test("keeps Stormedo credentials separate from raw destination credentials", asy
 	assert.equal(call.init.body, "event=created");
 	assert.equal(endpoint.searchParams.get("delay"), "300s");
 	assert.equal(endpoint.searchParams.get("timeout"), "30s");
+	assert.equal(endpoint.searchParams.get("max_attempts"), "3");
+	assert.equal(endpoint.searchParams.has("retry"), false);
 });
 
 test("serializes typed batch timing and retry inputs", async (t) => {
@@ -237,7 +240,7 @@ test("creates an interval schedule from native SDK inputs", async (t) => {
 				},
 				status: "active",
 				url: "https://example.com/inventory/sync",
-				retry: 3,
+				max_attempts: 4,
 				next_run_at: startsAt.toISOString(),
 				last_run_at: null,
 				last_run_outcome: null,
@@ -252,7 +255,7 @@ test("creates an interval schedule from native SDK inputs", async (t) => {
 	const stormedo = new Stormedo("sm_key_test_secret", {
 		baseUrl: "https://api.stormedo.test/",
 	});
-	await stormedo.createSchedule({
+	const schedule = await stormedo.createSchedule({
 		name: "sync-inventory",
 		timing: intervalTiming({ hours: 1, minutes: 30, startsAt }),
 		url: "https://example.com/inventory/sync",
@@ -271,9 +274,43 @@ test("creates an interval schedule from native SDK inputs", async (t) => {
 		request: {
 			url: "https://example.com/inventory/sync",
 			body: { fullSync: true },
-			retry: 3,
+			retry: { max_attempts: 4 },
 		},
 	});
+	assert.equal(schedule.maxAttempts, 4);
+});
+
+test("parses a schedule with an unknown timing type", async (t) => {
+	t.mock.method(globalThis, "fetch", async () =>
+		apiResponse(
+			{
+				id: "sch_123",
+				name: "launch",
+				timing: { type: "once", run_at: "2026-09-13T00:00:00Z" },
+				status: "active",
+				request: {
+					url: "https://example.com/launch",
+					body: null,
+					headers: {},
+					max_attempts: 7,
+				},
+				next_run_at: "2026-09-13T00:00:00Z",
+				last_run_at: null,
+				last_run_outcome: null,
+				created_at: "2026-08-22T10:00:00Z",
+				updated_at: "2026-08-22T10:00:00Z",
+			},
+			null,
+			200,
+		),
+	);
+
+	const schedule = await new Stormedo("sm_key_test_secret").getSchedule(
+		"sch_123",
+	);
+
+	assert.deepEqual(schedule.timing, { type: "unknown", rawType: "once" });
+	assert.equal(schedule.request.maxAttempts, 7);
 });
 
 test("rejects invalid schedule timing before submission", async () => {

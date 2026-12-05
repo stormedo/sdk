@@ -197,7 +197,13 @@ class RequestDetail:
 
 @dataclass(frozen=True, slots=True)
 class ScheduleTimingDefinition:
-    type: Literal["cron", "interval"]
+    """Schedule timing from the API.
+
+    A ``type`` this SDK version does not know is kept as its raw string, with
+    the cron and interval fields left as ``None``.
+    """
+
+    type: Literal["cron", "interval"] | str
     expression: str | None = None
     timezone: str | None = None
     every_seconds: int | None = None

@@ -162,6 +162,11 @@ export type ScheduleTimingDefinition =
 			readonly type: "interval";
 			readonly everySeconds: number;
 			readonly startsAt: string;
+	  }
+	| {
+			/** A timing type this SDK version does not know yet. */
+			readonly type: "unknown";
+			readonly rawType: string;
 	  };
 
 export interface ScheduleSummary {

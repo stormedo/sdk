@@ -195,6 +195,8 @@ not match the expected shape raises `StormedoError` with code
 New values may appear in enum fields such as `status`, `method`, and
 `retry.reason`. Their types list the known values, but handle unknown values,
 for example with a fallback branch.
+A schedule timing type that this SDK version does not know keeps its raw
+`timing.type` string, with the cron and interval fields set to `None`.
 
 Verification failures raise `DeliveryVerificationError`. Use its `code` to
 handle the failure.

@@ -409,7 +409,7 @@ export class Stormedo {
 		setQueryParameter(endpoint, "timeout", timing.timeout);
 		setQueryParameter(endpoint, "queue", options.queue);
 		if (options.maxAttempts !== undefined) {
-			endpoint.searchParams.set("retry", String(options.maxAttempts - 1));
+			endpoint.searchParams.set("max_attempts", String(options.maxAttempts));
 		}
 
 		const headers = this.#idempotencyHeaders(
@@ -569,7 +569,7 @@ function scheduleRequestPayload(
 		...(request.headers === undefined ? {} : { headers: request.headers }),
 		...(request.maxAttempts === undefined
 			? {}
-			: { retry: request.maxAttempts - 1 }),
+			: { retry: { max_attempts: request.maxAttempts } }),
 	};
 }
 
@@ -935,13 +935,6 @@ function boolean(value: unknown): boolean {
 function nullable<T>(value: unknown, read: (value: unknown) => T): T | null {
 	return value === null ? null : read(value);
 }
-// Use `choice` only for a discriminator that selects the response shape. Read
-// other enum-like fields with `string` so new API values do not break parsing.
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-	if (typeof value !== "string" || !choices.includes(value as T))
-		throw new TypeError("Unexpected value.");
-	return value as T;
-}
 function strings(value: unknown): Record<string, string> {
 	const result = record(value);
 	for (const item of Object.values(result)) string(item);
@@ -1057,7 +1050,7 @@ function mapScheduleSummary(value: unknown): ScheduleSummary {
 	return {
 		...scheduleFields(schedule),
 		url: string(schedule.url),
-		maxAttempts: integer(schedule.retry) + 1,
+		maxAttempts: integer(schedule.max_attempts),
 	};
 }
 function mapSchedules(value: unknown): readonly ScheduleSummary[] {
@@ -1073,22 +1066,24 @@ function mapScheduleDetail(value: unknown): ScheduleDetail {
 			url: string(request.url),
 			body: request.body as ScheduleDetail["request"]["body"],
 			headers: strings(request.headers),
-			maxAttempts: integer(request.retry) + 1,
+			maxAttempts: integer(request.max_attempts),
 		},
 	};
 }
 function mapScheduleTiming(value: unknown): ScheduleTimingDefinition {
 	const timing = record(value);
-	const type = choice(timing.type, ["cron", "interval"]);
+	const type = string(timing.type);
 	if (type === "cron")
 		return {
 			type,
 			expression: string(timing.expression),
 			timezone: string(timing.timezone),
 		};
-	return {
-		type,
-		everySeconds: integer(timing.every_seconds),
-		startsAt: string(timing.starts_at),
-	};
+	if (type === "interval")
+		return {
+			type,
+			everySeconds: integer(timing.every_seconds),
+			startsAt: string(timing.starts_at),
+		};
+	return { type: "unknown", rawType: type };
 }

@@ -11,6 +11,9 @@ First stable release for public use. It includes:
 
 Changes since 0.1.0-rc.3:
 
+- Requires the Stormedo API version that uses `max_attempts` on `/send` and schedules. Earlier API versions ignore `max_attempts` on `/send`, reject the new schedule request shape, and return schedules without `max_attempts`, which raises `invalid_response`.
+- Send `maxAttempts` as total attempts everywhere. `send` with `rawBody` uses the `max_attempts` query parameter instead of `retry`, and schedule create and update send `request.retry: { max_attempts }` instead of a number of additional retries. Schedule responses are read from `max_attempts` and `request.max_attempts`. The `maxAttempts` option name and meaning are unchanged.
+- Map an unknown schedule timing type to `{ type: "unknown", rawType }` instead of raising `invalid_response`. Narrowing on `"cron"` and `"interval"` keeps working.
 - Accept unknown values in enum-like response fields instead of raising `invalid_response`. This covers request `status` and `method`, attempt `status`, retry `reason`, `retryAfterStatus`, and `delaySource`, cancellation `status`, and schedule `status` and `lastRunOutcome`. Types keep the known values for editor completion and also allow any string, so exhaustive `switch` statements need a `default` branch. Wrong JSON types still raise `invalid_response`.
 
 ## 0.1.0-rc.3

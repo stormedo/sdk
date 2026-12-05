@@ -52,9 +52,14 @@ request ID. Ignore unknown additive fields. Enum-like response fields, such as
 statuses, methods, retry reasons, and delay sources, accept any string so a new
 API value does not require an SDK release. Their types list the known values
 for editor completion, and callers must handle unknown values. A wrong JSON
-type still raises `invalid_response`. Schedule timing `type` stays strict
-because it selects the timing fields the SDK reads. Serialize submission bodies
-once before retrying so the original body and idempotency key stay together.
+type still raises `invalid_response`. An unknown schedule timing `type` maps
+to `{ type: "unknown", rawType }` in JavaScript and keeps the raw `type` with
+empty cron and interval fields in Python. Serialize submission bodies once
+before retrying so the original body and idempotency key stay together.
+
+`maxAttempts` and `max_attempts` count total delivery attempts, including the
+first, and map directly to the API's `max_attempts` for sends, batches, and
+schedules.
 
 Schedule creation accepts the name, destination fields, and a language-native
 timing value directly. Cron and interval timing helpers keep the backend wire

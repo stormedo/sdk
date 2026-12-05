@@ -170,6 +170,8 @@ match the expected shape throws `StormedoError` with code `invalid_response`.
 New values may appear in enum fields such as `status`, `method`, and
 `retry.reason`. Their types list the known values, but handle unknown values,
 for example with a `default` branch.
+A schedule timing type that this SDK version does not know is returned as
+`{ type: "unknown", rawType }`.
 
 Verification failures throw `DeliveryVerificationError`. Use its `code` to
 handle the failure.

@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 from urllib.parse import quote, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -556,7 +556,7 @@ def _send_spec(
                 "deliver_at": timing["deliver_at"],
                 "timeout": timing["timeout"],
                 "queue": queue,
-                "retry": None if max_attempts is None else str(max_attempts - 1),
+                "max_attempts": None if max_attempts is None else str(max_attempts),
             }
         )
         if content_type is not None:
@@ -825,7 +825,7 @@ def _schedule_request_payload(request: Mapping[str, object]) -> dict[str, object
     _validate_max_attempts(max_attempts)
     payload = {name: value for name, value in request.items() if name != "max_attempts"}
     if max_attempts is not None:
-        payload["retry"] = cast(int, max_attempts) - 1
+        payload["retry"] = {"max_attempts": max_attempts}
     return payload
 
 
@@ -1076,7 +1076,7 @@ def _map_schedule_summary(value: object) -> ScheduleSummary:
         timing=_map_timing(data["timing"]),
         status=_string(data["status"]),
         url=_string(data["url"]),
-        max_attempts=_integer(data["retry"]) + 1,
+        max_attempts=_integer(data["max_attempts"]),
         next_run_at=_nullable(data["next_run_at"], _string),
         last_run_at=_nullable(data["last_run_at"], _string),
         last_run_outcome=_nullable(data["last_run_outcome"], _string),
@@ -1124,24 +1124,26 @@ def _map_schedule_request(value: object) -> ScheduleRequestDefinition:
         url=_string(data["url"]),
         body=data["body"],
         headers=_string_map(data["headers"]),
-        max_attempts=_integer(data["retry"]) + 1,
+        max_attempts=_integer(data["max_attempts"]),
     )
 
 
 def _map_timing(value: object) -> ScheduleTimingDefinition:
     data = _as_dict(value)
-    kind = _choice(data["type"], ("cron", "interval"))
+    kind = _string(data["type"])
     if kind == "cron":
         return ScheduleTimingDefinition(
             type=kind,
             expression=_string(data["expression"]),
             timezone=_string(data["timezone"]),
         )
-    return ScheduleTimingDefinition(
-        type=kind,
-        every_seconds=_integer(data["every_seconds"]),
-        starts_at=_string(data["starts_at"]),
-    )
+    if kind == "interval":
+        return ScheduleTimingDefinition(
+            type=kind,
+            every_seconds=_integer(data["every_seconds"]),
+            starts_at=_string(data["starts_at"]),
+        )
+    return ScheduleTimingDefinition(type=kind)
 
 
 def _normalize_base_url(value: str) -> str:
@@ -1213,14 +1215,6 @@ def _boolean(value: object) -> bool:
 
 def _nullable(value: object, read: Callable[[object], _Result]) -> _Result | None:
     return None if value is None else read(value)
-
-
-# Use _choice only for a discriminator that selects the response shape. Read
-# other enum-like fields with _string so new API values do not break parsing.
-def _choice(value: object, choices: tuple[str, ...]) -> Any:
-    if not isinstance(value, str) or value not in choices:
-        raise ValueError("Unexpected response value")
-    return value
 
 
 def _string_map(value: object) -> dict[str, str]:
