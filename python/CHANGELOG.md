@@ -25,7 +25,6 @@ Changes since 0.1.0rc2:
 ## 0.1.0rc1
 
 - Prepare the initial public release candidate with synchronous and asynchronous request and schedule APIs and signed-delivery verification.
-
 - Serialize JSON submissions once so retries preserve the body and idempotency key.
 - Validate API response fields and preserve status and request ID on `invalid_response` errors.
 - Ignore additive response fields when constructing response models.

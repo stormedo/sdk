@@ -9,6 +9,7 @@ authors = [
     { name = "Stormedo", email = "dev@stormedo.com" }
 ]
 requires-python = ">=3.10"
+keywords = ["stormedo", "http", "webhooks", "retries", "delayed jobs", "scheduler", "cron", "signature verification"]
 classifiers = [
     "Development Status :: 4 - Beta",
 ]
@@ -22,6 +23,7 @@ dependencies = [
 Homepage = "https://stormedo.com"
 Documentation = "https://stormedo.com/docs/sdks/python/"
 Source = "https://github.com/stormedo/sdk/tree/main/python"
+Issues = "https://github.com/stormedo/sdk/issues"
 
 [build-system]
 requires = ["uv_build>=0.12.1,<0.13.0"]

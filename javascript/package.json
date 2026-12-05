@@ -47,5 +47,18 @@
   },
   "devDependencies": {
     "typescript": "^7.0.2"
-  }
+  },
+  "bugs": {
+    "url": "https://github.com/stormedo/sdk/issues"
+  },
+  "keywords": [
+    "stormedo",
+    "http",
+    "webhooks",
+    "retries",
+    "delayed-jobs",
+    "scheduler",
+    "cron",
+    "signature-verification"
+  ]
 }

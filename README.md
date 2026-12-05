@@ -1,66 +1,97 @@
 # Stormedo SDKs
 
-Stormedo SDKs provide language-native APIs for sending durable HTTP requests
-through Stormedo and receiving signed deliveries securely.
+[![npm](https://img.shields.io/npm/v/@stormedo/sdk?label=npm)](https://www.npmjs.com/package/@stormedo/sdk)
+[![PyPI](https://img.shields.io/pypi/v/stormedo?label=PyPI)](https://pypi.org/project/stormedo/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-This is the standalone SDK repository at <https://github.com/stormedo/sdk>.
-It can also be checked out as the `sdks/` submodule of the private application
-repository. Commit and push SDK changes from this directory; the application
-repository records only the SDK commit it uses.
+Official JavaScript, TypeScript and Python SDKs for [Stormedo](https://stormedo.com).
 
-For each new SDK checkout, set its local commit identity before committing:
+Stormedo sends HTTP requests for your app: now, after a delay, or on a
+schedule. It retries failed deliveries with backoff and signs every delivery
+so your endpoint can verify it came from Stormedo. Automatic retries never
+count as extra requests.
+
+| Language | Package | Requires | Docs |
+| --- | --- | --- | --- |
+| JavaScript and TypeScript | [`@stormedo/sdk`](https://www.npmjs.com/package/@stormedo/sdk) | Node.js 22+ | [JavaScript SDK](https://stormedo.com/docs/sdks/javascript/) |
+| Python | [`stormedo`](https://pypi.org/project/stormedo/) | Python 3.10+ | [Python SDK](https://stormedo.com/docs/sdks/python/) |
+
+## Install
 
 ```bash
-git config --local user.name Stormedo
-git config --local user.email dev@stormedo.com
+npm install @stormedo/sdk
 ```
 
-Run these commands inside the SDK directory. Local Git settings are not
-copied when cloning a repository. Authentication for pushes is separate from
-the author and committer recorded in Git history.
+```bash
+pip install stormedo
+```
 
-Each language SDK exposes the same core Stormedo concepts using idiomatic
-language types. Framework integrations remain thin examples built on the core
-language SDK instead of separate packages.
+## Send a request
 
-## Sending requests
+Create a project API key in the [Stormedo dashboard](https://app.stormedo.com),
+then send a request that is delivered in 5 minutes and retried up to 5 times:
 
-Sender APIs let applications submit HTTP requests to Stormedo for durable
-delivery. They handle Stormedo API authentication and represent request and
-delivery options using language-native types.
+```ts
+import { Stormedo } from "@stormedo/sdk";
 
-## Receiver contract
+const stormedo = new Stormedo(process.env.STORMEDO_TOKEN!);
 
-Receiver APIs expose two distinct operations:
+const request = await stormedo.send("https://example.com/webhook", {
+  body: { message: "hello from Stormedo" },
+  delay: { minutes: 5 },
+  maxAttempts: 5,
+});
+```
 
-- `authenticateDelivery` authenticates the sender and request context without
-  inspecting the body. It returns `payloadIntegrity: "unchecked"`.
-- `verifyDelivery` also verifies the SHA-256 digest of the exact raw body bytes.
-  It returns `payloadIntegrity: "verified"`.
+```python
+import os
+from datetime import timedelta
 
-Neither operation provides durable request-ID idempotency. Applications must
-commit the validated request ID atomically with their business side effect.
+from stormedo import Stormedo
 
-## Trust boundary
+stormedo = Stormedo(os.environ["STORMEDO_TOKEN"])
+request = stormedo.send(
+    "https://example.com/webhook",
+    body={"message": "hello from Stormedo"},
+    delay=timedelta(minutes=5),
+    max_attempts=5,
+)
+```
 
-Applications create and reuse a verifier with their project ID. The production
-issuer and project JWKS URL are derived automatically, with direct overrides
-available for local or self-hosted deployments. Each verification call also
-receives the expected public destination URL and HTTP method from trusted
-application configuration. JWKS caches are shared by trusted URL across
-compatible verifier instances, with asynchronous caches scoped to their event
-loop.
+The SDKs also cover batches, recurring schedules (cron or fixed interval),
+request history, cancel and replay. See the package READMEs:
+[JavaScript](javascript/README.md) and [Python](python/README.md).
 
-The SDK resolves signing keys only from the configured project JWKS. It never
-trusts a token-selected key location, parses application payloads, performs
-business side effects, or supplies an in-memory substitute for durable
-idempotency.
+## Verify deliveries
 
-## Package organization
+Every delivery carries a `Stormedo-Signature` header. Both SDKs verify it
+against your project's public keys, so there is no shared secret to store:
 
-Each language lives in its own directory with its own package manifest,
-documentation, tests, and release lifecycle. Shared protocol fixtures belong
-under `fixtures/` and must be consumed by every language implementation.
+- `verifyDelivery` (`verify_delivery` in Python) checks the signature, the
+  request context and the exact raw body.
+- `authenticateDelivery` (`authenticate_delivery`) checks the signature and
+  request context when your framework cannot give you the raw body.
 
-Maintainer documentation for SDK architecture, contracts, development, and
-packaging lives under `docs/`.
+Receivers should still store the request ID with their side effect, because
+delivery is at least once. See
+[delivery verification](https://stormedo.com/docs/concepts/delivery-verification/).
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [`javascript/`](javascript/) | JavaScript and TypeScript package |
+| [`python/`](python/) | Python package |
+| [`fixtures/`](fixtures/) | Signing test vectors shared by both languages |
+| [`docs/`](docs/) | Architecture, development and release guides |
+
+## Support and security
+
+- Questions and bug reports: [open an issue](https://github.com/stormedo/sdk/issues)
+  or email contact@stormedo.com.
+- Security issues: see [SECURITY.md](SECURITY.md). Please do not open a public
+  issue.
+
+## License
+
+[MIT](LICENSE)

@@ -5,17 +5,10 @@ a public test-only signing key. Both SDKs consume the same cases, including
 JSON, binary, and empty bodies. The published copy is available at
 <https://stormedo.com/delivery-signature-fixtures.json>.
 
-When changing the signing protocol in the application repository:
+When the signing protocol changes in the backend:
 
 1. Regenerate the public signing fixture with the backend's public-docs tool.
 2. Copy the generated JSON into this directory without modifying it.
 3. Run the JavaScript and Python distribution checks described in
    `../docs/02-development-and-packaging.md`.
-4. Commit and push the SDK update, then update the application's submodule
-   reference to that SDK commit.
-
-For a checkout nested at `sdks/`, copy the fixture from the application root:
-
-```bash
-cp landing/public/delivery-signature-fixtures.json sdks/fixtures/
-```
+4. Commit the fixture update together with any SDK changes.

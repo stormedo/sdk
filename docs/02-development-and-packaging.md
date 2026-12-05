@@ -62,7 +62,7 @@ are copied to `dist/`. Both packages use the MIT license.
 - Preserve the behavioral contract across languages while using idiomatic
   language APIs.
 - Update the package README when public usage changes.
-- Update the public documentation in the application repository when the
+- Update the public documentation at <https://stormedo.com/docs/> when the
   user-facing contract changes.
 - Add or update tests for security boundaries, retry and idempotency behavior,
   data mapping, caching, error contracts, and regressions with meaningful risk.

@@ -5,7 +5,6 @@
   "version": "0.1.0-rc.2",
   "source_commit": "ff3cb64478ac61995960eda8b44cdd606e5a316f",
   "registry_url": "https://www.npmjs.com/package/@stormedo/sdk/v/0.1.0-rc.2",
-  "workflow_url": "https://github.com/stormedo/sdk/actions/runs/39826707045",
   "workflow_conclusion": "failure",
   "upload": "succeeded",
   "publisher": "GitHub Actions",

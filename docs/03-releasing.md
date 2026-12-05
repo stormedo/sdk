@@ -1,41 +1,29 @@
 # Releasing the SDKs
 
 The SDKs use MIT licensing and independent versions. Their source and release
-workflows live in the private repository <https://github.com/stormedo/sdk>.
-Run commands in this guide from that repository, not the application root.
+workflows live in <https://github.com/stormedo/sdk>. Run commands in this
+guide from the repository root.
 SDK CI builds and checks installed distributions. Separate tag-triggered
 workflows publish the tested artifacts through registry trusted publishing.
 Upload jobs stay disabled until the corresponding repository variable is set
 after registry setup.
 
-## Repository and public identity
+## Repository
 
-The application checks out this repository as its `sdks/` submodule. SDK
-commits and pushes happen here. After pushing an SDK commit, stage `sdks`
-in the application repository to record its new revision there. Fresh
-application checkouts skip this submodule by default because application
-builds and deployments do not need it. When working on SDKs or running the
-local receiver example checks, fetch it from the application root with:
+Source, CI and release workflows live in this repository. Maintainer commits
+use the project identity `Stormedo <dev@stormedo.com>`. Set it in each new
+checkout:
 
 ```bash
-git submodule update --init --checkout sdks
+git config --local user.name Stormedo
+git config --local user.email dev@stormedo.com
 ```
 
-The explicit `--checkout` overrides the application's `update = none` setting.
-Standalone SDK checkouts and their CI and release workflows are unaffected.
-
-The SDK repository uses local Git identity `Stormedo <dev@stormedo.com>`.
-Set it for each new checkout using the commands in the root README.
-Keep brand commit attribution, package metadata, registry profiles, and
-repository links consistent. Inspect actual package archives for personal
-names, addresses, local paths, and links before uploading. Use accurate
-project attribution in licenses and preserve third-party notices.
-
-Keep GitHub organization membership private and this repository private.
-PyPI attestations identify `stormedo/sdk`, including its publishing commit
-and workflow, in public release metadata. Private source does not make the
-repository's address private. Review history and account activity before
-making this repository public.
+Keep package metadata, registry profiles and repository links consistent.
+Inspect the actual package archives before uploading, and preserve
+third-party notices. npm provenance and PyPI attestations identify this
+repository, the publishing commit and the workflow in public release
+metadata.
 
 ## Release checks
 
@@ -69,10 +57,10 @@ For each release:
 
 ## Registry setup
 
-Use the brand account `stormedo-publisher` on both npm and PyPI. It must own
+Use the `stormedo-publisher` account on both npm and PyPI. It must own
 or have the required publishing access to npm's `@stormedo` scope and PyPI's
-`stormedo` project. Keep personal accounts out of public package-maintainer
-access and verify the logged-in account before the first npm upload.
+`stormedo` project. Verify the logged-in account before any manual npm
+upload.
 
 Configure trusted publishing with these exact values:
 
@@ -86,8 +74,8 @@ Configure trusted publishing with these exact values:
 
 The workflows do not use GitHub environments. npm trust must permit direct
 `npm publish`; stage-only permission does not authorize the release workflow.
-The private source repository requires `--provenance=false` for npm; revisit
-that flag if the SDK source becomes public. The PyPA action generates Python
+npm publishes with provenance, which links each version to this repository
+and the workflow run that built it. The PyPA action generates Python
 attestations.
 
 Create the npm trusted publisher when the next version is ready. Its first

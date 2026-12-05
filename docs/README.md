@@ -23,7 +23,7 @@ Read them in this order:
   - Version tags, distribution checks, publishing workflows, and registry
     setup still needed before enabling uploads.
 
-The backend API and delivery-signing protocol remain defined in the separate
-application repository. Keep these SDK documents focused on how language packages
+The backend API and delivery-signing protocol remain defined in the Stormedo
+backend. Keep these SDK documents focused on how language packages
 expose and implement those contracts without copying the full backend API
 documentation.
