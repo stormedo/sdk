@@ -102,6 +102,45 @@ Enum-like response fields such as `Status`, `Method` and retry reasons accept
 any string, so a value added to the API later does not need an SDK release.
 Keep a `default` branch when switching on them.
 
+## Schedules
+
+```go
+schedule, err := client.CreateSchedule(ctx, stormedo.CreateScheduleInput{
+	Name:   "nightly-report",
+	Timing: stormedo.CronTiming("0 2 * * *", "Europe/Berlin"),
+	URL:    "https://example.com/reports",
+	Body:   map[string]any{"kind": "daily"},
+}, stormedo.CreateScheduleOptions{})
+
+schedule, err = client.CreateSchedule(ctx, stormedo.CreateScheduleInput{
+	Name:   "sync-inventory",
+	Timing: stormedo.IntervalTiming(90*time.Minute, time.Now().Add(time.Hour)),
+	URL:    "https://example.com/inventory/sync",
+}, stormedo.CreateScheduleOptions{})
+```
+
+`CronTiming` takes a five-field cron expression and an IANA timezone.
+`IntervalTiming` takes 1 minute to 30 days in whole minutes and an optional
+first run time, which must be in the future on create (pass `time.Time{}` to
+let the API choose). Timing is validated when the schedule is created or
+updated, before any request.
+
+```go
+schedules, err := client.ListSchedules(ctx)
+detail, err := client.GetSchedule(ctx, "sch_123")
+updated, err := client.UpdateSchedule(ctx, "sch_123", stormedo.UpdateScheduleInput{
+	Timing: stormedo.CronTiming("0 3 * * *", "UTC"),
+})
+paused, err := client.PauseSchedule(ctx, "sch_123")
+resumed, err := client.ResumeSchedule(ctx, "sch_123")
+err = client.DeleteSchedule(ctx, "sch_123")
+```
+
+`UpdateSchedule` changes only the parts you set; `Request` replaces the whole
+request definition. A timing type this SDK version does not know keeps its
+`Type` with the other timing fields empty. `UpdateSchedule` and
+`DeleteSchedule` are not retried after a network failure.
+
 ## Errors
 
 Invalid arguments fail before any request with an error wrapping
