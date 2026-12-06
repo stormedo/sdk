@@ -506,6 +506,7 @@ func TestRejectsMismatchedDeliveryContext(t *testing.T) {
 	verifier := newVerifier(t, server)
 	ctx := context.Background()
 	now := time.Now().Unix()
+	verifier.now = func() time.Time { return time.Unix(now, 0) }
 	signature := token(key, nil, nil, nil)
 
 	changed := func(change func(*AuthenticateDeliveryInput)) AuthenticateDeliveryInput {
