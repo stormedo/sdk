@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+Requires the Stormedo API version that returns `max_wait_seconds` on request detail and schedules. Earlier API versions omit it, which raises `invalid_response` from `get_request`, `get_schedule`, and every method that returns a schedule.
+
+- Add `replay_failed_requests` to both clients to replay up to 100 failed requests in one call with the request list filters except `status`. It returns a `FailedRequestReplay` with `ReplayedRequest` and `SkippedReplay` values, `stopped_by_plan_limit`, `has_more`, and `next_cursor`.
+- Add `replay_all_failed_requests`, which follows `next_cursor` until `has_more` is false or the plan limit stops the pass, and returns one combined `FailedRequestReplay`. A plan limit hit after the first call returns the progress so far with `stopped_by_plan_limit=True` instead of raising.
+- Add optional `max_wait` to `send`, `BatchRequest`, `create_schedule`, and `ScheduleRequest`. It caps the wait between retries, accepts a `timedelta` from 1 hour through 1 day in whole seconds, and raises `ValueError` before the request when out of range. It is sent as the `max_wait` query parameter with `raw_body` and as `retry.max_wait` otherwise.
+- Add `max_wait_seconds` to `RequestDetail`, `ScheduleSummary`, and `ScheduleRequestDefinition`.
+
 ## 0.2.0
 
 - Add optional `method` and `timeout` to `create_schedule` and to `ScheduleRequest` for `update_schedule`, on both clients. They are sent as `request.method` and `request.timeout` with the same validation as `send`, so an invalid `timedelta` raises `ValueError` before the request.

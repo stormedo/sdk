@@ -15,9 +15,11 @@ from .types import (
     BatchRequest,
     CronTiming,
     EnqueuedRequest,
+    FailedRequestReplay,
     IntervalTiming,
     JsonValue,
     RequestAttempt,
+    ReplayedRequest,
     RequestCancellation,
     RequestDetail,
     RequestListPage,
@@ -32,6 +34,7 @@ from .types import (
     ScheduleSummary,
     ScheduleTiming,
     ScheduleTimingDefinition,
+    SkippedReplay,
     _UnsetBatchBody,
 )
 
@@ -39,6 +42,10 @@ _DEFAULT_BASE_URL = "https://api.stormedo.com"
 _MAX_BATCH_REQUESTS = 100
 _MAX_DELIVERY_DELAY = timedelta(days=30)
 _MAX_DELIVERY_TIMEOUT = timedelta(minutes=5)
+_MIN_RETRY_MAX_WAIT = timedelta(hours=1)
+_MAX_RETRY_MAX_WAIT = timedelta(days=1)
+_MAX_REPLAY_FAILED_LIMIT = 100
+_PLAN_LIMIT_ERROR = "plan_limit_exceeded"
 _ONE_SECOND = timedelta(seconds=1)
 _Result = TypeVar("_Result")
 
@@ -94,6 +101,7 @@ class Stormedo:
         deliver_at: datetime | None = None,
         timeout: timedelta | None = None,
         max_attempts: int | None = None,
+        max_wait: timedelta | None = None,
         queue: str | None = None,
         metadata: Mapping[str, str] | None = None,
         idempotency_key: str | None = None,
@@ -110,6 +118,7 @@ class Stormedo:
                 deliver_at=deliver_at,
                 timeout=timeout,
                 max_attempts=max_attempts,
+                max_wait=max_wait,
                 queue=queue,
                 metadata=metadata,
                 idempotency_key=idempotency_key,
@@ -189,6 +198,59 @@ class Stormedo:
             _map_enqueued,
         )
 
+    def replay_failed_requests(
+        self,
+        *,
+        search: str | None = None,
+        method: RequestMethod | None = None,
+        source: RequestSource | None = None,
+        from_: str | None = None,
+        to: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> FailedRequestReplay:
+        return self._execute(
+            _replay_failed_spec(
+                search=search,
+                method=method,
+                source=source,
+                from_=from_,
+                to=to,
+                cursor=cursor,
+                limit=limit,
+            ),
+            _map_failed_request_replay,
+        )
+
+    def replay_all_failed_requests(
+        self,
+        *,
+        search: str | None = None,
+        method: RequestMethod | None = None,
+        source: RequestSource | None = None,
+        from_: str | None = None,
+        to: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> FailedRequestReplay:
+        state = _FailedReplayAccumulator(cursor)
+        while True:
+            try:
+                page = self.replay_failed_requests(
+                    search=search,
+                    method=method,
+                    source=source,
+                    from_=from_,
+                    to=to,
+                    cursor=state.cursor,
+                    limit=limit,
+                )
+            except StormedoError as error:
+                return state.plan_limit_result(error)
+            result = state.add(page)
+            if result is not None:
+                return result
+
     def create_schedule(
         self,
         *,
@@ -200,6 +262,7 @@ class Stormedo:
         headers: Mapping[str, str] | None = None,
         timeout: timedelta | None = None,
         max_attempts: int | None = None,
+        max_wait: timedelta | None = None,
         idempotency_key: str | None = None,
     ) -> ScheduleSummary:
         return self._execute(
@@ -212,6 +275,7 @@ class Stormedo:
                 headers=headers,
                 timeout=timeout,
                 max_attempts=max_attempts,
+                max_wait=max_wait,
                 idempotency_key=idempotency_key,
             ),
             _map_schedule_summary,
@@ -328,6 +392,7 @@ class AsyncStormedo:
         deliver_at: datetime | None = None,
         timeout: timedelta | None = None,
         max_attempts: int | None = None,
+        max_wait: timedelta | None = None,
         queue: str | None = None,
         metadata: Mapping[str, str] | None = None,
         idempotency_key: str | None = None,
@@ -344,6 +409,7 @@ class AsyncStormedo:
                 deliver_at=deliver_at,
                 timeout=timeout,
                 max_attempts=max_attempts,
+                max_wait=max_wait,
                 queue=queue,
                 metadata=metadata,
                 idempotency_key=idempotency_key,
@@ -425,6 +491,59 @@ class AsyncStormedo:
             _map_enqueued,
         )
 
+    async def replay_failed_requests(
+        self,
+        *,
+        search: str | None = None,
+        method: RequestMethod | None = None,
+        source: RequestSource | None = None,
+        from_: str | None = None,
+        to: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> FailedRequestReplay:
+        return await self._execute(
+            _replay_failed_spec(
+                search=search,
+                method=method,
+                source=source,
+                from_=from_,
+                to=to,
+                cursor=cursor,
+                limit=limit,
+            ),
+            _map_failed_request_replay,
+        )
+
+    async def replay_all_failed_requests(
+        self,
+        *,
+        search: str | None = None,
+        method: RequestMethod | None = None,
+        source: RequestSource | None = None,
+        from_: str | None = None,
+        to: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> FailedRequestReplay:
+        state = _FailedReplayAccumulator(cursor)
+        while True:
+            try:
+                page = await self.replay_failed_requests(
+                    search=search,
+                    method=method,
+                    source=source,
+                    from_=from_,
+                    to=to,
+                    cursor=state.cursor,
+                    limit=limit,
+                )
+            except StormedoError as error:
+                return state.plan_limit_result(error)
+            result = state.add(page)
+            if result is not None:
+                return result
+
     async def create_schedule(
         self,
         *,
@@ -436,6 +555,7 @@ class AsyncStormedo:
         headers: Mapping[str, str] | None = None,
         timeout: timedelta | None = None,
         max_attempts: int | None = None,
+        max_wait: timedelta | None = None,
         idempotency_key: str | None = None,
     ) -> ScheduleSummary:
         return await self._execute(
@@ -448,6 +568,7 @@ class AsyncStormedo:
                 headers=headers,
                 timeout=timeout,
                 max_attempts=max_attempts,
+                max_wait=max_wait,
                 idempotency_key=idempotency_key,
             ),
             _map_schedule_summary,
@@ -544,6 +665,7 @@ def _send_spec(
     deliver_at: datetime | None = None,
     timeout: timedelta | None = None,
     max_attempts: int | None = None,
+    max_wait: timedelta | None = None,
     queue: str | None = None,
     metadata: Mapping[str, str] | None = None,
     idempotency_key: str | None = None,
@@ -552,6 +674,7 @@ def _send_spec(
         delay=delay, deliver_at=deliver_at, timeout=timeout
     )
     _validate_max_attempts(max_attempts)
+    max_wait_value = _retry_max_wait(max_wait)
     request_headers = _idempotency_headers(idempotency_key)
     if raw_body is not None:
         if not isinstance(body, _Unset) or metadata is not None:
@@ -563,6 +686,7 @@ def _send_spec(
                 "delay": timing["delay"],
                 "deliver_at": timing["deliver_at"],
                 "timeout": timing["timeout"],
+                "max_wait": max_wait_value,
                 "queue": queue,
                 "max_attempts": None if max_attempts is None else str(max_attempts),
             }
@@ -596,8 +720,9 @@ def _send_spec(
     )
     if not isinstance(body, _Unset):
         payload["body"] = body
-    if max_attempts is not None:
-        payload["retry"] = {"max_attempts": max_attempts, "backoff": "exponential"}
+    retry = _advanced_retry_payload(max_attempts, max_wait_value)
+    if retry is not None:
+        payload["retry"] = retry
     request_headers["Content-Type"] = "application/json"
     return _RequestSpec(
         "POST",
@@ -627,6 +752,7 @@ def _batch_request_payload(request: BatchRequest) -> dict[str, object]:
         timeout=request.timeout,
     )
     _validate_max_attempts(request.max_attempts)
+    max_wait = _retry_max_wait(request.max_wait)
     payload: dict[str, object] = _without_none(
         {
             "url": request.url,
@@ -642,12 +768,33 @@ def _batch_request_payload(request: BatchRequest) -> dict[str, object]:
     )
     if not isinstance(request.body, _UnsetBatchBody):
         payload["body"] = request.body
-    if request.max_attempts is not None:
-        payload["retry"] = {
-            "max_attempts": request.max_attempts,
-            "backoff": "exponential",
-        }
+    retry = _advanced_retry_payload(request.max_attempts, max_wait)
+    if retry is not None:
+        payload["retry"] = retry
     return payload
+
+
+def _advanced_retry_payload(
+    max_attempts: int | None, max_wait: str | None
+) -> dict[str, object] | None:
+    if max_attempts is None and max_wait is None:
+        return None
+    return _without_none(
+        {
+            "max_attempts": max_attempts,
+            "backoff": "exponential",
+            "max_wait": max_wait,
+        }
+    )
+
+
+def _retry_max_wait(max_wait: object) -> str | None:
+    if max_wait is None:
+        return None
+    seconds = _duration_seconds(
+        max_wait, "retry max wait", _MAX_RETRY_MAX_WAIT, minimum=_MIN_RETRY_MAX_WAIT
+    )
+    return f"{seconds}s"
 
 
 def _delivery_timing_payload(
@@ -673,15 +820,20 @@ def _delivery_timing_payload(
     }
 
 
-def _duration_seconds(value: object, name: str, maximum: timedelta) -> int:
+def _duration_seconds(
+    value: object, name: str, maximum: timedelta, *, minimum: timedelta = _ONE_SECOND
+) -> int:
     if not isinstance(value, timedelta):
         raise TypeError(f"{name} must be a timedelta")
     if value % _ONE_SECOND != timedelta():
         raise ValueError(f"{name} must use whole seconds")
     seconds = value // _ONE_SECOND
+    minimum_seconds = minimum // _ONE_SECOND
     maximum_seconds = maximum // _ONE_SECOND
-    if not 1 <= seconds <= maximum_seconds:
-        raise ValueError(f"{name} must be between 1 and {maximum_seconds} seconds")
+    if not minimum_seconds <= seconds <= maximum_seconds:
+        raise ValueError(
+            f"{name} must be between {minimum_seconds} and {maximum_seconds} seconds"
+        )
     return seconds
 
 
@@ -739,6 +891,76 @@ def _list_requests_spec(
     return _RequestSpec("GET", "requests", {}, params=params, retry_network_error=True)
 
 
+def _replay_failed_spec(
+    *,
+    search: str | None,
+    method: RequestMethod | None,
+    source: RequestSource | None,
+    from_: str | None,
+    to: str | None,
+    cursor: str | None,
+    limit: int | None,
+) -> _RequestSpec:
+    if limit is not None and (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= _MAX_REPLAY_FAILED_LIMIT
+    ):
+        raise ValueError(f"limit must be between 1 and {_MAX_REPLAY_FAILED_LIMIT}")
+    payload = _without_none(
+        {
+            "search": search,
+            "method": method,
+            "source": source,
+            "from": from_,
+            "to": to,
+            "cursor": cursor,
+            "limit": limit,
+        }
+    )
+    return _RequestSpec(
+        "POST",
+        "requests/replay",
+        {"Content-Type": "application/json"},
+        json=payload,
+        retry_network_error=True,
+    )
+
+
+class _FailedReplayAccumulator:
+    def __init__(self, cursor: str | None) -> None:
+        self.cursor = cursor
+        self.first_call = True
+        self.replayed: list[ReplayedRequest] = []
+        self.skipped: list[SkippedReplay] = []
+
+    def plan_limit_result(self, error: StormedoError) -> FailedRequestReplay:
+        if self.first_call or error.status != 429 or error.code != _PLAN_LIMIT_ERROR:
+            raise error
+        return FailedRequestReplay(
+            replayed=tuple(self.replayed),
+            skipped=tuple(self.skipped),
+            stopped_by_plan_limit=True,
+            has_more=True,
+            next_cursor=self.cursor,
+        )
+
+    def add(self, page: FailedRequestReplay) -> FailedRequestReplay | None:
+        self.first_call = False
+        self.replayed.extend(page.replayed)
+        self.skipped.extend(page.skipped)
+        if page.stopped_by_plan_limit or not page.has_more or page.next_cursor is None:
+            return FailedRequestReplay(
+                replayed=tuple(self.replayed),
+                skipped=tuple(self.skipped),
+                stopped_by_plan_limit=page.stopped_by_plan_limit,
+                has_more=page.has_more,
+                next_cursor=page.next_cursor,
+            )
+        self.cursor = page.next_cursor
+        return None
+
+
 def _create_schedule_spec(
     *,
     name: str,
@@ -749,6 +971,7 @@ def _create_schedule_spec(
     headers: Mapping[str, str] | None,
     timeout: timedelta | None,
     max_attempts: int | None,
+    max_wait: timedelta | None,
     idempotency_key: str | None,
 ) -> _RequestSpec:
     _validate_schedule_name(name)
@@ -763,6 +986,8 @@ def _create_schedule_spec(
         request["timeout"] = timeout
     if max_attempts is not None:
         request["max_attempts"] = max_attempts
+    if max_wait is not None:
+        request["max_wait"] = max_wait
     payload = {
         "name": name,
         "timing": _timing_payload(timing, require_future_start=True),
@@ -838,17 +1063,19 @@ def _schedule_request_payload(request: Mapping[str, object]) -> dict[str, object
     max_attempts = request.get("max_attempts")
     _validate_max_attempts(max_attempts)
     timeout = request.get("timeout")
+    max_wait = _retry_max_wait(request.get("max_wait"))
     payload = {
         name: value
         for name, value in request.items()
-        if name not in ("max_attempts", "timeout")
+        if name not in ("max_attempts", "max_wait", "timeout")
     }
     if timeout is not None:
         payload["timeout"] = (
             f"{_duration_seconds(timeout, 'request timeout', _MAX_DELIVERY_TIMEOUT)}s"
         )
-    if max_attempts is not None:
-        payload["retry"] = {"max_attempts": max_attempts}
+    retry = _without_none({"max_attempts": max_attempts, "max_wait": max_wait})
+    if retry:
+        payload["retry"] = retry
     return payload
 
 
@@ -1075,6 +1302,7 @@ def _map_request_detail(value: object) -> RequestDetail:
         url=_string(data["url"]),
         method=_string(data["method"]),
         max_attempts=_integer(data["max_attempts"]),
+        max_wait_seconds=_integer(data["max_wait_seconds"]),
         timeout_seconds=_integer(data["timeout_seconds"]),
         queue=_string(data["queue"]),
         metadata=_string_map(data["metadata"]),
@@ -1101,6 +1329,7 @@ def _map_schedule_summary(value: object) -> ScheduleSummary:
         url=_string(data["url"]),
         method=_string(data["method"]),
         max_attempts=_integer(data["max_attempts"]),
+        max_wait_seconds=_integer(data["max_wait_seconds"]),
         timeout_seconds=_integer(data["timeout_seconds"]),
         next_run_at=_nullable(data["next_run_at"], _string),
         last_run_at=_nullable(data["last_run_at"], _string),
@@ -1151,7 +1380,32 @@ def _map_schedule_request(value: object) -> ScheduleRequestDefinition:
         body=data["body"],
         headers=_string_map(data["headers"]),
         max_attempts=_integer(data["max_attempts"]),
+        max_wait_seconds=_integer(data["max_wait_seconds"]),
         timeout_seconds=_integer(data["timeout_seconds"]),
+    )
+
+
+def _map_failed_request_replay(value: object) -> FailedRequestReplay:
+    data = _as_dict(value)
+    return FailedRequestReplay(
+        replayed=tuple(
+            ReplayedRequest(
+                source_request_id=_string(_as_dict(item)["source_request_id"]),
+                request_id=_string(_as_dict(item)["request_id"]),
+            )
+            for item in _as_list(data["replayed"])
+        ),
+        skipped=tuple(
+            SkippedReplay(
+                source_request_id=_string(_as_dict(item)["source_request_id"]),
+                reason=_string(_as_dict(item)["reason"]),
+                message=_string(_as_dict(item)["message"]),
+            )
+            for item in _as_list(data["skipped"])
+        ),
+        stopped_by_plan_limit=_boolean(data["stopped_by_plan_limit"]),
+        has_more=_boolean(data["has_more"]),
+        next_cursor=_nullable(data.get("next_cursor"), _string),
     )
 
 

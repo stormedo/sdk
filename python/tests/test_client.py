@@ -8,8 +8,10 @@ import pytest
 from stormedo import (
     AsyncStormedo,
     BatchRequest,
+    ReplayedRequest,
     ScheduleRequest,
     ScheduleTimingDefinition,
+    SkippedReplay,
     Stormedo,
     StormedoError,
     cron_timing,
@@ -70,6 +72,7 @@ def test_raw_send_keeps_stormedo_and_destination_credentials_separate() -> None:
         delay=timedelta(minutes=5),
         timeout=timedelta(seconds=30),
         max_attempts=3,
+        max_wait=timedelta(days=1),
     )
     stormedo.close()
 
@@ -81,6 +84,7 @@ def test_raw_send_keeps_stormedo_and_destination_credentials_separate() -> None:
     assert "retry" not in captured.url.params
     assert captured.url.params["delay"] == "300s"
     assert captured.url.params["timeout"] == "30s"
+    assert captured.url.params["max_wait"] == "86400s"
     assert captured.content == b"event=created"
 
 
@@ -106,8 +110,10 @@ def test_batch_requests_are_typed_and_normalized_before_submission() -> None:
                 deliver_at=deliver_at,
                 timeout=timedelta(seconds=30),
                 max_attempts=4,
+                max_wait=timedelta(hours=6),
                 idempotency_key="order-ord_123",
-            )
+            ),
+            BatchRequest(url="https://example.com/audit", max_wait=timedelta(hours=2)),
         ],
         idempotency_key="daily-orders",
     )
@@ -120,9 +126,17 @@ def test_batch_requests_are_typed_and_normalized_before_submission() -> None:
                 "body": {"order_id": "ord_123"},
                 "deliver_at": deliver_at.isoformat().replace("+00:00", "Z"),
                 "timeout": "30s",
-                "retry": {"max_attempts": 4, "backoff": "exponential"},
+                "retry": {
+                    "max_attempts": 4,
+                    "backoff": "exponential",
+                    "max_wait": "21600s",
+                },
                 "idempotency_key": "order-ord_123",
-            }
+            },
+            {
+                "url": "https://example.com/audit",
+                "retry": {"backoff": "exponential", "max_wait": "7200s"},
+            },
         ]
     }
     assert captured.headers["idempotency-key"] == "daily-orders"
@@ -211,6 +225,7 @@ def test_create_schedule_uses_native_timing_and_flat_request_fields() -> None:
                 "url": "https://example.com/inventory/sync",
                 "method": "PUT",
                 "max_attempts": 4,
+                "max_wait_seconds": 43200,
                 "timeout_seconds": 120,
                 "next_run_at": starts_at.isoformat().replace("+00:00", "Z"),
                 "last_run_at": None,
@@ -234,12 +249,14 @@ def test_create_schedule_uses_native_timing_and_flat_request_fields() -> None:
         body={"full_sync": True},
         timeout=timedelta(minutes=2),
         max_attempts=4,
+        max_wait=timedelta(hours=12),
     )
     stormedo.close()
 
     assert schedule.method == "PUT"
     assert schedule.max_attempts == 4
     assert schedule.timeout_seconds == 120
+    assert schedule.max_wait_seconds == 43200
 
     assert captured is not None
     assert json.loads(captured.content) == {
@@ -254,12 +271,12 @@ def test_create_schedule_uses_native_timing_and_flat_request_fields() -> None:
             "method": "PUT",
             "body": {"full_sync": True},
             "timeout": "120s",
-            "retry": {"max_attempts": 4},
+            "retry": {"max_attempts": 4, "max_wait": "43200s"},
         },
     }
 
 
-def test_update_schedule_sends_method_and_timeout() -> None:
+def test_update_schedule_sends_method_timeout_and_max_wait() -> None:
     captured: httpx.Request | None = None
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -278,6 +295,7 @@ def test_update_schedule_sends_method_and_timeout() -> None:
                 "url": "https://example.com/cache",
                 "method": "DELETE",
                 "max_attempts": 7,
+                "max_wait_seconds": 3600,
                 "timeout_seconds": 45,
                 "next_run_at": "2026-08-22T11:00:00Z",
                 "last_run_at": None,
@@ -299,6 +317,7 @@ def test_update_schedule_sends_method_and_timeout() -> None:
             url="https://example.com/cache",
             method="DELETE",
             timeout=timedelta(seconds=45),
+            max_wait=timedelta(hours=1),
         ),
     )
     stormedo.close()
@@ -310,10 +329,12 @@ def test_update_schedule_sends_method_and_timeout() -> None:
             "url": "https://example.com/cache",
             "method": "DELETE",
             "timeout": "45s",
+            "retry": {"max_wait": "3600s"},
         }
     }
     assert schedule.method == "DELETE"
     assert schedule.timeout_seconds == 45
+    assert schedule.max_wait_seconds == 3600
 
 
 def test_schedule_timeout_is_validated_before_submission() -> None:
@@ -341,6 +362,44 @@ def test_schedule_timeout_is_validated_before_submission() -> None:
         stormedo.close()
 
 
+def test_retry_max_wait_outside_one_hour_to_one_day_is_rejected() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("invalid max_wait must not reach the API")
+
+    stormedo = Stormedo("sm_key_test_secret", _transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(ValueError):
+            stormedo.send("https://example.com/hook", max_wait=timedelta(minutes=59))
+        with pytest.raises(ValueError):
+            stormedo.send(
+                "https://example.com/hook",
+                raw_body="ping",
+                max_wait=timedelta(days=1, seconds=1),
+            )
+        with pytest.raises(ValueError):
+            stormedo.send_batch(
+                [
+                    BatchRequest(
+                        url="https://example.com/hook", max_wait=timedelta(days=2)
+                    )
+                ]
+            )
+        with pytest.raises(ValueError):
+            stormedo.create_schedule(
+                name="nightly",
+                timing=cron_timing("0 0 * * *", "UTC"),
+                url="https://example.com/hook",
+                max_wait=timedelta(hours=1, milliseconds=500),
+            )
+        with pytest.raises(TypeError):
+            stormedo.update_schedule(
+                "sch_123",
+                request={"url": "https://example.com/hook", "max_wait": 3600},
+            )
+    finally:
+        stormedo.close()
+
+
 def test_schedule_with_unknown_timing_type_parses() -> None:
     schedule = {
         "id": "sch_123",
@@ -353,6 +412,7 @@ def test_schedule_with_unknown_timing_type_parses() -> None:
             "body": None,
             "headers": {},
             "max_attempts": 7,
+            "max_wait_seconds": 86400,
             "timeout_seconds": 50,
         },
         "next_run_at": "2026-09-13T00:00:00Z",
@@ -372,6 +432,7 @@ def test_schedule_with_unknown_timing_type_parses() -> None:
     assert result.request.method == "GET"
     assert result.request.max_attempts == 7
     assert result.request.timeout_seconds == 50
+    assert result.request.max_wait_seconds == 86400
 
 
 def test_schedule_timing_rejects_invalid_values() -> None:
@@ -442,6 +503,7 @@ def test_retries_snapshot_nested_caller_input(asynchronous, operation):
         "url": "https://receiver.example/hook",
         "method": "POST",
         "max_attempts": 1,
+        "max_wait_seconds": 3600,
         "timeout_seconds": 50,
         "next_run_at": None,
         "last_run_at": None,
@@ -539,6 +601,7 @@ REQUEST_ATTEMPT = {
 REQUEST_DETAIL = {
     **REQUEST_SUMMARY,
     "max_attempts": 3,
+    "max_wait_seconds": 3600,
     "timeout_seconds": 50,
     "metadata": {},
     "content_type": None,
@@ -575,6 +638,7 @@ def test_additive_response_fields_are_ignored(asynchronous):
     def verify(page, detail, cancellation):
         assert page.items[0].id == "req_test"
         assert detail.attempts[0].retry.reason == "network_error"
+        assert detail.max_wait_seconds == 3600
         assert cancellation.status == "cancellation_requested"
 
     async def run_async():
@@ -710,3 +774,186 @@ def test_invalid_remote_data_preserves_sdk_error_context(asynchronous, operation
         finally:
             client.close()
     assert len(calls) == 1
+
+
+def _replay_page(
+    source_ids: list[str], has_more: bool, next_cursor: str | None
+) -> dict[str, object]:
+    return {
+        "replayed": [
+            {"source_request_id": source_id, "request_id": f"{source_id}_replay"}
+            for source_id in source_ids
+        ],
+        "skipped": [],
+        "stopped_by_plan_limit": False,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+    }
+
+
+PLAN_LIMIT_ERROR = {
+    "code": "plan_limit_exceeded",
+    "message": "Monthly request allowance exceeded.",
+    "details": None,
+}
+
+
+def test_replay_failed_requests_sends_filters_and_maps_the_result() -> None:
+    captured: httpx.Request | None = None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured
+        captured = request
+        return _api_response(
+            {
+                "replayed": [{"source_request_id": "req_old", "request_id": "req_new"}],
+                "skipped": [
+                    {
+                        "source_request_id": "req_bad",
+                        "reason": "destination_rejected",
+                        "message": "Destination URL must use HTTPS",
+                    }
+                ],
+                "stopped_by_plan_limit": False,
+                "has_more": True,
+                "next_cursor": "cur_2",
+            },
+            status=200,
+        )
+
+    stormedo = Stormedo(
+        "sm_key_test_secret",
+        base_url="https://api.stormedo.test/",
+        _transport=httpx.MockTransport(handler),
+    )
+    try:
+        result = stormedo.replay_failed_requests(
+            search="billing.example.com",
+            method="POST",
+            from_="2026-12-01T00:00:00Z",
+            limit=50,
+        )
+        with pytest.raises(ValueError):
+            stormedo.replay_failed_requests(limit=101)
+    finally:
+        stormedo.close()
+
+    assert captured is not None
+    assert captured.method == "POST"
+    assert str(captured.url) == "https://api.stormedo.test/requests/replay"
+    assert json.loads(captured.content) == {
+        "search": "billing.example.com",
+        "method": "POST",
+        "from": "2026-12-01T00:00:00Z",
+        "limit": 50,
+    }
+    assert result.replayed == (
+        ReplayedRequest(source_request_id="req_old", request_id="req_new"),
+    )
+    assert result.skipped == (
+        SkippedReplay(
+            source_request_id="req_bad",
+            reason="destination_rejected",
+            message="Destination URL must use HTTPS",
+        ),
+    )
+    assert result.stopped_by_plan_limit is False
+    assert result.has_more is True
+    assert result.next_cursor == "cur_2"
+
+
+def _run_replay_all(asynchronous: bool, handler, **filters):
+    async def run_async():
+        client = AsyncStormedo("test-token", _transport=httpx.MockTransport(handler))
+        try:
+            return await client.replay_all_failed_requests(**filters)
+        finally:
+            await client.aclose()
+
+    if asynchronous:
+        return asyncio.run(run_async())
+    client = Stormedo("test-token", _transport=httpx.MockTransport(handler))
+    try:
+        return client.replay_all_failed_requests(**filters)
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_replay_all_failed_requests_follows_the_cursor(asynchronous):
+    bodies = []
+    pages = iter(
+        [
+            _replay_page(["req_1"], True, "cur_2"),
+            _replay_page(["req_2"], True, "cur_3"),
+            _replay_page(["req_3"], False, None),
+        ]
+    )
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return _api_response(next(pages), status=200)
+
+    result = _run_replay_all(asynchronous, handler, source="api")
+
+    assert bodies == [
+        {"source": "api"},
+        {"source": "api", "cursor": "cur_2"},
+        {"source": "api", "cursor": "cur_3"},
+    ]
+    assert [pair.source_request_id for pair in result.replayed] == [
+        "req_1",
+        "req_2",
+        "req_3",
+    ]
+    assert result.has_more is False
+    assert result.next_cursor is None
+    assert result.stopped_by_plan_limit is False
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_replay_all_failed_requests_stops_at_the_plan_limit(asynchronous):
+    calls = []
+    pages = iter(
+        [
+            _replay_page(["req_1"], True, "cur_2"),
+            {**_replay_page(["req_2"], True, "cur_3"), "stopped_by_plan_limit": True},
+            _replay_page(["req_3"], False, None),
+        ]
+    )
+
+    def handler(request):
+        calls.append(request)
+        return _api_response(next(pages), status=200)
+
+    result = _run_replay_all(asynchronous, handler)
+
+    assert len(calls) == 2
+    assert [pair.source_request_id for pair in result.replayed] == ["req_1", "req_2"]
+    assert result.stopped_by_plan_limit is True
+    assert result.has_more is True
+    assert result.next_cursor == "cur_3"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_replay_all_failed_requests_keeps_progress_when_a_later_call_hits_the_limit(
+    asynchronous,
+):
+    responses = iter(
+        [
+            _api_response(_replay_page(["req_1"], True, "cur_2"), status=200),
+            _api_response(None, status=429, error=PLAN_LIMIT_ERROR),
+        ]
+    )
+    result = _run_replay_all(asynchronous, lambda request: next(responses))
+
+    assert [pair.source_request_id for pair in result.replayed] == ["req_1"]
+    assert result.stopped_by_plan_limit is True
+    assert result.next_cursor == "cur_2"
+
+    with pytest.raises(StormedoError) as error:
+        _run_replay_all(
+            asynchronous,
+            lambda request: _api_response(None, status=429, error=PLAN_LIMIT_ERROR),
+        )
+    assert error.value.code == "plan_limit_exceeded"

@@ -194,6 +194,7 @@ test("accepts additive response fields while validating nested attempts", async 
 	const detail = {
 		...summary,
 		max_attempts: 3,
+		max_wait_seconds: 3600,
 		timeout_seconds: 50,
 		metadata: {},
 		content_type: null,
@@ -257,6 +258,7 @@ test("preserves unknown enum values but rejects wrong types", async (t) => {
 		started_at: null,
 		completed_at: null,
 		max_attempts: 3,
+		max_wait_seconds: 3600,
 		timeout_seconds: 50,
 		metadata: {},
 		content_type: null,
@@ -273,6 +275,7 @@ test("preserves unknown enum values but rejects wrong types", async (t) => {
 	const result = await sdk.getRequest("req_test");
 	assert.equal(result.status, "expired");
 	assert.equal(result.method, "HEAD");
+	assert.equal(result.maxWaitSeconds, 3600);
 	assert.equal(result.attempts[0].status, "skipped");
 	assert.equal(result.attempts[0].retry?.reason, "dns_failure");
 	assert.equal(result.attempts[0].retry?.retryAfterStatus, "ignored");

@@ -33,6 +33,7 @@ class BatchRequest:
     deliver_at: datetime | None = None
     timeout: timedelta | None = None
     max_attempts: int | None = None
+    max_wait: timedelta | None = None
     queue: str | None = None
     metadata: dict[str, str] | None = None
     idempotency_key: str | None = None
@@ -104,6 +105,7 @@ class ScheduleRequest(TypedDict):
     headers: NotRequired[dict[str, str]]
     timeout: NotRequired[timedelta]
     max_attempts: NotRequired[int]
+    max_wait: NotRequired[timedelta]
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +140,28 @@ class RequestListPage:
     history_retention_days: int
     history_cutoff_at: str
     has_hidden_history: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayedRequest:
+    source_request_id: str
+    request_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class SkippedReplay:
+    source_request_id: str
+    reason: Literal["destination_rejected", "invalid_source"] | str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class FailedRequestReplay:
+    replayed: tuple[ReplayedRequest, ...]
+    skipped: tuple[SkippedReplay, ...]
+    stopped_by_plan_limit: bool
+    has_more: bool
+    next_cursor: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +206,7 @@ class RequestDetail:
     url: str
     method: RequestMethod | str
     max_attempts: int
+    max_wait_seconds: int
     timeout_seconds: int
     queue: str
     metadata: dict[str, str]
@@ -221,6 +246,7 @@ class ScheduleSummary:
     url: str
     method: RequestMethod | str
     max_attempts: int
+    max_wait_seconds: int
     timeout_seconds: int
     next_run_at: str | None
     last_run_at: str | None
@@ -236,6 +262,7 @@ class ScheduleRequestDefinition:
     body: JsonValue
     headers: dict[str, str]
     max_attempts: int
+    max_wait_seconds: int
     timeout_seconds: int
 
 

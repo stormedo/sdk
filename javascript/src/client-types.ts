@@ -36,6 +36,7 @@ interface SendBaseOptions {
 	readonly deliverAt?: Date;
 	readonly timeout?: DeliveryDuration;
 	readonly maxAttempts?: number;
+	readonly maxWait?: DeliveryDuration;
 	readonly queue?: string;
 	readonly idempotencyKey?: string;
 	readonly signal?: AbortSignal;
@@ -66,6 +67,7 @@ export interface BatchRequest {
 	readonly deliverAt?: Date;
 	readonly timeout?: DeliveryDuration;
 	readonly maxAttempts?: number;
+	readonly maxWait?: DeliveryDuration;
 	readonly queue?: string;
 	readonly metadata?: Readonly<Record<string, string>>;
 	readonly idempotencyKey?: string;
@@ -93,6 +95,38 @@ export interface ListRequestsOptions extends RequestActionOptions {
 
 export interface ReplayRequestOptions extends RequestActionOptions {
 	readonly idempotencyKey?: string;
+}
+
+export interface ReplayFailedRequestsOptions extends RequestActionOptions {
+	readonly search?: string;
+	readonly method?: RequestMethod;
+	readonly source?: RequestSource;
+	readonly from?: string;
+	readonly to?: string;
+	readonly cursor?: string;
+	readonly limit?: number;
+}
+
+export interface ReplayedRequest {
+	readonly sourceRequestId: string;
+	readonly requestId: string;
+}
+
+export interface SkippedReplay {
+	readonly sourceRequestId: string;
+	readonly reason:
+		| "destination_rejected"
+		| "invalid_source"
+		| (string & {});
+	readonly message: string;
+}
+
+export interface FailedRequestReplay {
+	readonly replayed: readonly ReplayedRequest[];
+	readonly skipped: readonly SkippedReplay[];
+	readonly stoppedByPlanLimit: boolean;
+	readonly hasMore: boolean;
+	readonly nextCursor: string | null;
 }
 
 export interface CronTiming {
@@ -136,6 +170,7 @@ export interface ScheduleRequest {
 	readonly headers?: Readonly<Record<string, string>>;
 	readonly timeout?: DeliveryDuration;
 	readonly maxAttempts?: number;
+	readonly maxWait?: DeliveryDuration;
 }
 
 export interface CreateScheduleInput extends ScheduleRequest {
@@ -179,6 +214,7 @@ export interface ScheduleSummary {
 	readonly url: string;
 	readonly method: RequestMethod | (string & {});
 	readonly maxAttempts: number;
+	readonly maxWaitSeconds: number;
 	readonly timeoutSeconds: number;
 	readonly nextRunAt: string | null;
 	readonly lastRunAt: string | null;
@@ -197,6 +233,7 @@ export interface ScheduleRequestDefinition {
 	readonly body: JsonValue;
 	readonly headers: Readonly<Record<string, string>>;
 	readonly maxAttempts: number;
+	readonly maxWaitSeconds: number;
 	readonly timeoutSeconds: number;
 }
 
@@ -298,6 +335,7 @@ export interface RequestDetail {
 	readonly url: string;
 	readonly method: RequestMethod | (string & {});
 	readonly maxAttempts: number;
+	readonly maxWaitSeconds: number;
 	readonly timeoutSeconds: number;
 	readonly queue: string;
 	readonly metadata: Readonly<Record<string, string>>;

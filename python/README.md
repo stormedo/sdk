@@ -79,14 +79,54 @@ requests = stormedo.send_batch(
 )
 ```
 
-`delay` and `timeout` accept `timedelta`. `deliver_at` accepts a timezone-aware
-`datetime`.
+`delay`, `timeout`, and `max_wait` accept `timedelta`. `deliver_at` accepts a
+timezone-aware `datetime`.
+
+`max_wait` caps the wait between two retries. It accepts 1 hour through 1 day in
+whole seconds and defaults to 1 hour on the API. A longer cap lets a request
+with many attempts ride out a longer destination outage:
+
+```python
+stormedo.send(
+    "https://example.com/webhook",
+    body={"event": "invoice.paid"},
+    max_attempts=20,
+    max_wait=timedelta(days=1),
+)
+```
+
+`BatchRequest`, `create_schedule`, and `ScheduleRequest` accept `max_wait` too.
+Request detail and schedules report the setting as `max_wait_seconds`.
+
+Replay failed requests in bulk with the request list filters, except `status`.
+Each call examines up to `limit` failed requests (1 to 100, default 100), oldest
+first, and never replays the same source twice:
+
+```python
+page = stormedo.replay_failed_requests(search="billing.example.com")
+# page.replayed: ReplayedRequest(source_request_id, request_id) values
+# page.skipped: SkippedReplay(source_request_id, reason, message) values
+# continue with cursor=page.next_cursor while page.has_more is True
+
+result = stormedo.replay_all_failed_requests(search="billing.example.com")
+if result.stopped_by_plan_limit:
+    ...  # The monthly allowance ran out. result.next_cursor resumes the pass.
+```
+
+`replay_all_failed_requests` follows `next_cursor` until `has_more` is false or
+the plan limit stops the pass, and returns every replayed and skipped source in
+one `FailedRequestReplay`. A plan limit hit on the first call raises
+`StormedoError` with `plan_limit_exceeded`. A plan limit hit on a later call
+returns the progress so far with `stopped_by_plan_limit=True`. If a call fails
+for another reason, the error is raised and the progress is not returned;
+calling again with the same filters is safe because sources that already have a
+replay are excluded.
 
 The synchronous and asynchronous clients expose the same operations:
 
 - `send` and `send_batch`
 - `list_requests`, `get_request`, `list_request_attempts`, `cancel_request`,
-  and `replay_request`
+  `replay_request`, `replay_failed_requests`, and `replay_all_failed_requests`
 - `create_schedule`, `list_schedules`, `get_schedule`, `update_schedule`,
   `pause_schedule`, `resume_schedule`, and `delete_schedule`
 

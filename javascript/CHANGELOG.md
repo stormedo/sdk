@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+Requires the Stormedo API version that returns `max_wait_seconds` on request detail and schedules. Earlier API versions omit it, which raises `invalid_response` from `getRequest`, `getSchedule`, and every method that returns a schedule.
+
+- Add `replayFailedRequests` to replay up to 100 failed requests in one call with the request list filters except `status`. It returns the replayed pairs, skipped sources with a reason and message, `stoppedByPlanLimit`, `hasMore`, and `nextCursor`.
+- Add `replayAllFailedRequests`, which follows `nextCursor` until `hasMore` is false or the plan limit stops the pass, and returns one combined result. A plan limit hit after the first call returns the progress so far with `stoppedByPlanLimit: true` instead of throwing.
+- Add optional `maxWait` to `send`, `sendBatch` items, `createSchedule`, and `updateSchedule` requests. It caps the wait between retries, accepts a duration object from 1 hour through 1 day, and throws `RangeError` before the request when out of range. It is sent as the `max_wait` query parameter with `rawBody` and as `retry.max_wait` otherwise.
+- Add `maxWaitSeconds` to `RequestDetail`, `ScheduleSummary`, and `ScheduleRequestDefinition`.
+
 ## 0.2.0
 
 - Add optional `method` and `timeout` to `ScheduleRequest` for `createSchedule` and `updateSchedule`. They are sent as `request.method` and `request.timeout` with the same validation as `send`, so an invalid timeout throws `RangeError` before the request.

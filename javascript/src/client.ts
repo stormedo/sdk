@@ -5,9 +5,12 @@ import type {
 	CronTiming,
 	DeliveryDuration,
 	EnqueuedRequest,
+	FailedRequestReplay,
 	IntervalTiming,
 	IntervalTimingInput,
 	ListRequestsOptions,
+	ReplayedRequest,
+	ReplayFailedRequestsOptions,
 	ReplayRequestOptions,
 	RequestActionOptions,
 	RequestAttempt,
@@ -25,6 +28,7 @@ import type {
 	SendJsonOptions,
 	SendOptions,
 	SendRawOptions,
+	SkippedReplay,
 	StormedoOptions,
 	UpdateScheduleInput,
 } from "./client-types.js";
@@ -34,6 +38,9 @@ const DEFAULT_BASE_URL = "https://api.stormedo.com";
 const MAX_BATCH_REQUESTS = 100;
 const MAX_DELIVERY_DELAY_SECONDS = 30 * 24 * 60 * 60;
 const MAX_DELIVERY_TIMEOUT_SECONDS = 5 * 60;
+const MIN_RETRY_MAX_WAIT_SECONDS = 60 * 60;
+const MAX_RETRY_MAX_WAIT_SECONDS = 24 * 60 * 60;
+const MAX_REPLAY_FAILED_LIMIT = 100;
 const MAX_SCHEDULE_INTERVAL_MINUTES = 43_200;
 
 export function cronTiming(expression: string, timezone: string): CronTiming {
@@ -233,6 +240,69 @@ export class Stormedo {
 		);
 	}
 
+	async replayFailedRequests(
+		options: ReplayFailedRequestsOptions = {},
+	): Promise<FailedRequestReplay> {
+		const payload = replayFailedPayload(options);
+		return this.#request(
+			"requests/replay",
+			{
+				method: "POST",
+				headers: this.#jsonHeadersWithoutIdempotency(),
+				body: JSON.stringify(payload),
+				signal: options.signal,
+				retryNetworkError: true,
+			},
+			mapFailedRequestReplay,
+		);
+	}
+
+	async replayAllFailedRequests(
+		options: ReplayFailedRequestsOptions = {},
+	): Promise<FailedRequestReplay> {
+		const replayed: ReplayedRequest[] = [];
+		const skipped: SkippedReplay[] = [];
+		let cursor = options.cursor;
+		let firstCall = true;
+		for (;;) {
+			let page: FailedRequestReplay;
+			try {
+				page = await this.replayFailedRequests({
+					...options,
+					...(cursor === undefined ? {} : { cursor }),
+				});
+			} catch (error) {
+				if (!firstCall && isPlanLimitError(error)) {
+					return {
+						replayed,
+						skipped,
+						stoppedByPlanLimit: true,
+						hasMore: true,
+						nextCursor: cursor ?? null,
+					};
+				}
+				throw error;
+			}
+			firstCall = false;
+			replayed.push(...page.replayed);
+			skipped.push(...page.skipped);
+			if (
+				page.stoppedByPlanLimit ||
+				!page.hasMore ||
+				page.nextCursor === null
+			) {
+				return {
+					replayed,
+					skipped,
+					stoppedByPlanLimit: page.stoppedByPlanLimit,
+					hasMore: page.hasMore,
+					nextCursor: page.nextCursor,
+				};
+			}
+			cursor = page.nextCursor;
+		}
+	}
+
 	async createSchedule(
 		input: CreateScheduleInput,
 		options: CreateScheduleOptions = {},
@@ -407,6 +477,7 @@ export class Stormedo {
 		setQueryParameter(endpoint, "delay", timing.delay);
 		setQueryParameter(endpoint, "deliver_at", timing.deliverAt);
 		setQueryParameter(endpoint, "timeout", timing.timeout);
+		setQueryParameter(endpoint, "max_wait", retryMaxWait(options.maxWait));
 		setQueryParameter(endpoint, "queue", options.queue);
 		if (options.maxAttempts !== undefined) {
 			endpoint.searchParams.set("max_attempts", String(options.maxAttempts));
@@ -496,6 +567,7 @@ function advancedPayload(
 ): Record<string, unknown> {
 	const timing = deliveryTimingPayload(options);
 	validateMaxAttempts(options.maxAttempts);
+	const maxWait = retryMaxWait(options.maxWait);
 	return {
 		url,
 		...(options.method === undefined ? {} : { method: options.method }),
@@ -506,12 +578,15 @@ function advancedPayload(
 		...(timing.delay === undefined ? {} : { delay: timing.delay }),
 		...(timing.deliverAt === undefined ? {} : { deliver_at: timing.deliverAt }),
 		...(timing.timeout === undefined ? {} : { timeout: timing.timeout }),
-		...(options.maxAttempts === undefined
+		...(options.maxAttempts === undefined && maxWait === undefined
 			? {}
 			: {
 					retry: {
-						max_attempts: options.maxAttempts,
+						...(options.maxAttempts === undefined
+							? {}
+							: { max_attempts: options.maxAttempts }),
 						backoff: "exponential",
+						...(maxWait === undefined ? {} : { max_wait: maxWait }),
 					},
 				}),
 		...(options.queue === undefined ? {} : { queue: options.queue }),
@@ -564,15 +639,23 @@ function scheduleRequestPayload(
 	validateScheduleUrl(request.url);
 	validateMaxAttempts(request.maxAttempts);
 	const timing = deliveryTimingPayload(request);
+	const maxWait = retryMaxWait(request.maxWait);
 	return {
 		url: request.url,
 		...(request.method === undefined ? {} : { method: request.method }),
 		...(request.body === undefined ? {} : { body: request.body }),
 		...(request.headers === undefined ? {} : { headers: request.headers }),
 		...(timing.timeout === undefined ? {} : { timeout: timing.timeout }),
-		...(request.maxAttempts === undefined
+		...(request.maxAttempts === undefined && maxWait === undefined
 			? {}
-			: { retry: { max_attempts: request.maxAttempts } }),
+			: {
+					retry: {
+						...(request.maxAttempts === undefined
+							? {}
+							: { max_attempts: request.maxAttempts }),
+						...(maxWait === undefined ? {} : { max_wait: maxWait }),
+					},
+				}),
 	};
 }
 
@@ -683,10 +766,57 @@ function deliveryTimingPayload(options: {
 	};
 }
 
+function retryMaxWait(
+	maxWait: DeliveryDuration | undefined,
+): string | undefined {
+	if (maxWait === undefined) {
+		return undefined;
+	}
+	return `${deliveryDurationSeconds(
+		maxWait,
+		"Retry max wait",
+		MAX_RETRY_MAX_WAIT_SECONDS,
+		MIN_RETRY_MAX_WAIT_SECONDS,
+	)}s`;
+}
+
+function replayFailedPayload(
+	options: ReplayFailedRequestsOptions,
+): Record<string, unknown> {
+	if (
+		options.limit !== undefined &&
+		(!Number.isInteger(options.limit) ||
+			options.limit < 1 ||
+			options.limit > MAX_REPLAY_FAILED_LIMIT)
+	) {
+		throw new RangeError(
+			`limit must be a whole number between 1 and ${MAX_REPLAY_FAILED_LIMIT}.`,
+		);
+	}
+	return {
+		...(options.search === undefined ? {} : { search: options.search }),
+		...(options.method === undefined ? {} : { method: options.method }),
+		...(options.source === undefined ? {} : { source: options.source }),
+		...(options.from === undefined ? {} : { from: options.from }),
+		...(options.to === undefined ? {} : { to: options.to }),
+		...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+		...(options.limit === undefined ? {} : { limit: options.limit }),
+	};
+}
+
+function isPlanLimitError(error: unknown): boolean {
+	return (
+		error instanceof StormedoError &&
+		error.status === 429 &&
+		error.code === "plan_limit_exceeded"
+	);
+}
+
 function deliveryDurationSeconds(
 	duration: DeliveryDuration,
 	name: string,
 	maximum: number,
+	minimum = 1,
 ): number {
 	if (typeof duration !== "object" || duration === null) {
 		throw new TypeError(`${name} must be a duration object.`);
@@ -696,8 +826,14 @@ function deliveryDurationSeconds(
 		durationComponent(duration.hours, "hours") * 60 * 60 +
 		durationComponent(duration.minutes, "minutes") * 60 +
 		durationComponent(duration.seconds, "seconds");
-	if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > maximum) {
-		throw new RangeError(`${name} must be between 1 and ${maximum} seconds.`);
+	if (
+		!Number.isSafeInteger(seconds) ||
+		seconds < minimum ||
+		seconds > maximum
+	) {
+		throw new RangeError(
+			`${name} must be between ${minimum} and ${maximum} seconds.`,
+		);
 	}
 	return seconds;
 }
@@ -988,6 +1124,7 @@ function mapRequestDetail(value: unknown): RequestDetail {
 	return {
 		...mapRequestSummary(request),
 		maxAttempts: integer(request.max_attempts),
+		maxWaitSeconds: integer(request.max_wait_seconds),
 		timeoutSeconds: integer(request.timeout_seconds),
 		metadata: strings(request.metadata),
 		contentType: nullable(request.content_type, string),
@@ -1055,6 +1192,7 @@ function mapScheduleSummary(value: unknown): ScheduleSummary {
 		url: string(schedule.url),
 		method: string(schedule.method),
 		maxAttempts: integer(schedule.max_attempts),
+		maxWaitSeconds: integer(schedule.max_wait_seconds),
 		timeoutSeconds: integer(schedule.timeout_seconds),
 	};
 }
@@ -1073,8 +1211,32 @@ function mapScheduleDetail(value: unknown): ScheduleDetail {
 			body: request.body as ScheduleDetail["request"]["body"],
 			headers: strings(request.headers),
 			maxAttempts: integer(request.max_attempts),
+			maxWaitSeconds: integer(request.max_wait_seconds),
 			timeoutSeconds: integer(request.timeout_seconds),
 		},
+	};
+}
+function mapFailedRequestReplay(value: unknown): FailedRequestReplay {
+	const result = record(value);
+	return {
+		replayed: array(result.replayed).map((item) => {
+			const pair = record(item);
+			return {
+				sourceRequestId: string(pair.source_request_id),
+				requestId: string(pair.request_id),
+			};
+		}),
+		skipped: array(result.skipped).map((item) => {
+			const skip = record(item);
+			return {
+				sourceRequestId: string(skip.source_request_id),
+				reason: string(skip.reason),
+				message: string(skip.message),
+			};
+		}),
+		stoppedByPlanLimit: boolean(result.stopped_by_plan_limit),
+		hasMore: boolean(result.has_more),
+		nextCursor: nullable(result.next_cursor ?? null, string),
 	};
 }
 function mapScheduleTiming(value: unknown): ScheduleTimingDefinition {

@@ -40,6 +40,7 @@ and types:
 - send one request or a batch;
 - list requests and inspect attempts;
 - get, cancel, and replay a request;
+- replay failed requests in bulk, one call or a whole cursor pass;
 - create, list, get, update, pause, resume, and delete schedules.
 
 The client owns Stormedo authentication, request serialization, response

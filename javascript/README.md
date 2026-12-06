@@ -56,8 +56,23 @@ await stormedo.cancelRequest(detail.id);
 await stormedo.replayRequest(detail.id);
 ```
 
-`delay` and `timeout` accept duration objects with `days`, `hours`, `minutes`,
-and `seconds`. `deliverAt` accepts a `Date`.
+`delay`, `timeout`, and `maxWait` accept duration objects with `days`, `hours`,
+`minutes`, and `seconds`. `deliverAt` accepts a `Date`.
+
+`maxWait` caps the wait between two retries. It accepts 1 hour through 1 day in
+whole seconds and defaults to 1 hour on the API. A longer cap lets a request
+with many attempts ride out a longer destination outage:
+
+```ts
+await stormedo.send("https://example.com/webhook", {
+  body: { event: "invoice.paid" },
+  maxAttempts: 20,
+  maxWait: { days: 1 },
+});
+```
+
+`sendBatch` items and schedule requests accept `maxWait` too. Request detail
+and schedules report the setting as `maxWaitSeconds`.
 
 Request history supports filtering and cursor pagination. Attempt history can
 also be loaded independently from request detail:
@@ -71,6 +86,34 @@ const page = await stormedo.listRequests({
 
 const attempts = await stormedo.listRequestAttempts(page.items[0].id);
 ```
+
+Replay failed requests in bulk with the same filters, except `status`. Each
+call examines up to `limit` failed requests (1 to 100, default 100), oldest
+first, and never replays the same source twice:
+
+```ts
+const batch = await stormedo.replayFailedRequests({
+  search: "billing.example.com",
+});
+// batch.replayed: [{ sourceRequestId, requestId }]
+// batch.skipped: [{ sourceRequestId, reason, message }]
+// continue with { cursor: batch.nextCursor } while batch.hasMore is true
+
+const all = await stormedo.replayAllFailedRequests({
+  search: "billing.example.com",
+});
+if (all.stoppedByPlanLimit) {
+  // The monthly allowance ran out. all.nextCursor resumes the same pass later.
+}
+```
+
+`replayAllFailedRequests` follows `nextCursor` until `hasMore` is false or the
+plan limit stops the pass, and returns every replayed and skipped source in one
+result. A plan limit hit on the first call throws `StormedoError` with
+`plan_limit_exceeded`. A plan limit hit on a later call returns the progress so
+far with `stoppedByPlanLimit: true`. If a call fails for another reason, the
+error is thrown and the progress is not returned; calling again with the same
+filters is safe because sources that already have a replay are excluded.
 
 Create a recurring schedule with cron or fixed-interval timing:
 
