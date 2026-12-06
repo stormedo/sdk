@@ -5,9 +5,12 @@ import { parseTokenJson } from "./json.js";
 import { getProjectJwksCache, type ProjectJwksCache } from "./jwks.js";
 import type {
 	AuthenticatedDelivery,
+	AuthenticateDeliveryFromHeadersInput,
 	AuthenticateDeliveryInput,
+	DeliveryHeaders,
 	DeliveryVerifierOptions,
 	VerifiedDelivery,
+	VerifyDeliveryFromHeadersInput,
 	VerifyDeliveryInput,
 } from "./types.js";
 
@@ -18,6 +21,8 @@ const DEFAULT_ISSUER = "https://api.stormedo.com";
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const BODY_DIGEST = /^[A-Za-z0-9_-]{43}$/;
 const UTF8 = new TextEncoder();
+const SIGNATURE_HEADER = "stormedo-signature";
+const REQUEST_ID_HEADER = "stormedo-request-id";
 
 interface AuthenticatedContext {
 	readonly requestId: string;
@@ -50,10 +55,14 @@ export class DeliveryVerifier {
 		this.#jwks = getProjectJwksCache(jwksUrl);
 	}
 
+	authenticateDelivery(input: AuthenticateDeliveryInput): Promise<AuthenticatedDelivery>;
+	authenticateDelivery(
+		input: AuthenticateDeliveryFromHeadersInput,
+	): Promise<AuthenticatedDelivery>;
 	async authenticateDelivery(
-		input: AuthenticateDeliveryInput,
+		input: AuthenticateDeliveryInput | AuthenticateDeliveryFromHeadersInput,
 	): Promise<AuthenticatedDelivery> {
-		const authenticated = await this.#authenticate(input);
+		const authenticated = await this.#authenticate(resolveInput(input));
 		return {
 			requestId: authenticated.requestId,
 			projectId: authenticated.projectId,
@@ -65,11 +74,15 @@ export class DeliveryVerifier {
 		};
 	}
 
-	async verifyDelivery(input: VerifyDeliveryInput): Promise<VerifiedDelivery> {
+	verifyDelivery(input: VerifyDeliveryInput): Promise<VerifiedDelivery>;
+	verifyDelivery(input: VerifyDeliveryFromHeadersInput): Promise<VerifiedDelivery>;
+	async verifyDelivery(
+		input: VerifyDeliveryInput | VerifyDeliveryFromHeadersInput,
+	): Promise<VerifiedDelivery> {
 		if (!(input.rawBody instanceof Uint8Array)) {
 			throw new TypeError("rawBody must be a Uint8Array.");
 		}
-		const authenticated = await this.#authenticate(input);
+		const authenticated = await this.#authenticate(resolveInput(input));
 		const body = new Uint8Array(input.rawBody.byteLength);
 		body.set(input.rawBody);
 		const calculatedDigest = new Uint8Array(
@@ -135,6 +148,67 @@ export class DeliveryVerifier {
 			Math.floor(Date.now() / 1_000),
 		);
 	}
+}
+
+function resolveInput(
+	input: AuthenticateDeliveryInput | AuthenticateDeliveryFromHeadersInput,
+): AuthenticateDeliveryInput {
+	const candidate: {
+		readonly headers?: unknown;
+		readonly signature?: unknown;
+		readonly requestId?: unknown;
+	} = input;
+	if (candidate.headers === undefined) {
+		if (!("signature" in candidate) && !("requestId" in candidate)) {
+			throw new TypeError("Pass either headers or signature and requestId.");
+		}
+		return input as AuthenticateDeliveryInput;
+	}
+	if (candidate.signature !== undefined || candidate.requestId !== undefined) {
+		throw new TypeError("Pass either headers or signature and requestId, not both.");
+	}
+	const headers = candidate.headers as DeliveryHeaders;
+	if (typeof headers !== "object" || headers === null) {
+		throw new TypeError("headers must be a Headers object or a header record.");
+	}
+	return {
+		signature: singleHeader(headers, SIGNATURE_HEADER),
+		requestId: singleHeader(headers, REQUEST_ID_HEADER),
+		expectedUrl: input.expectedUrl,
+		method: input.method,
+	};
+}
+
+function singleHeader(headers: DeliveryHeaders, name: string): string {
+	const values: unknown[] = [];
+	if (typeof headers.get === "function") {
+		const value = (headers as Headers).get(name);
+		if (value !== null) {
+			values.push(value);
+		}
+	} else {
+		for (const [key, value] of Object.entries(headers)) {
+			if (key.toLowerCase() !== name || value === undefined) {
+				continue;
+			}
+			if (Array.isArray(value)) {
+				values.push(...value);
+			} else {
+				values.push(value);
+			}
+		}
+	}
+	if (values.length > 1) {
+		throw verificationError("duplicated_header");
+	}
+	const value = values[0];
+	if (typeof value !== "string" || value.length === 0) {
+		throw verificationError("missing_header");
+	}
+	if (value.includes(",")) {
+		throw verificationError("duplicated_header");
+	}
+	return value;
 }
 
 function validateHeaders(signature: string, requestId: string): void {

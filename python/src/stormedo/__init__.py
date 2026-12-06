@@ -37,6 +37,7 @@ from .types import (
 )
 from .verifier import (
     AsyncDeliveryVerifier,
+    DeliveryHeaders,
     DeliveryVerifier,
 )
 
@@ -46,6 +47,7 @@ __all__ = [
     "AuthenticatedDelivery",
     "BatchRequest",
     "CronTiming",
+    "DeliveryHeaders",
     "DeliveryVerificationError",
     "DeliveryVerificationErrorCode",
     "DeliveryVerifier",

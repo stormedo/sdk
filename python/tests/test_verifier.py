@@ -6,8 +6,9 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Iterator
+from typing import Any, Iterator
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -419,6 +420,170 @@ def test_async_verifiers_share_cache_and_rate_limit_unknown_keys(
     assert jwks_server.state.requests == 2
 
 
+class _GetListHeaders:
+    """Case-insensitive multi-value headers shaped like Starlette and Werkzeug."""
+
+    def __init__(self, *pairs: tuple[str, str]) -> None:
+        self._pairs = pairs
+
+    def getlist(self, name: str) -> list[str]:
+        return [value for key, value in self._pairs if key.lower() == name.lower()]
+
+
+class _GetAllHeaders(_GetListHeaders):
+    """Shaped like aiohttp's CIMultiDictProxy, whose getall needs a default."""
+
+    getlist = None  # type: ignore[assignment]
+
+    def getall(self, name: str, default: list[str]) -> list[str]:
+        values = _GetListHeaders.getlist(self, name)
+        return values or default
+
+
+def _message_headers(*pairs: tuple[str, str]) -> Message:
+    message = Message()
+    for name, value in pairs:
+        message[name] = value
+    return message
+
+
+def _header_shapes(signature: str, request_id: str) -> list[Any]:
+    pairs = (("Stormedo-Signature", signature), ("Stormedo-Request-Id", request_id))
+    return [
+        {"stormedo-signature": signature, "stormedo-request-id": request_id},
+        {"Stormedo-Signature": [signature], "STORMEDO-REQUEST-ID": (request_id,), "Accept": None},
+        list(pairs),
+        [(name.lower().encode(), value.encode()) for name, value in pairs],
+        _message_headers(*pairs),
+        _GetListHeaders(*pairs),
+        _GetAllHeaders(*pairs),
+    ]
+
+
+def test_delivery_headers_are_read_from_supported_header_shapes(
+    jwks_server: _JwksServer,
+) -> None:
+    signing = _signing_fixture("key_active")
+    jwks_server.state.responses = [[signing.public_jwk]]
+    raw_body = b"payload"
+    token = _delivery_token(signing, raw_body)
+    verifier = _verifier(jwks_server)
+
+    for headers in _header_shapes(token, REQUEST_ID):
+        authenticated = verifier.authenticate_delivery(
+            headers=headers, expected_url=DESTINATION, method=METHOD
+        )
+        verified = verifier.verify_delivery(
+            headers=headers,
+            expected_url=DESTINATION,
+            method=METHOD,
+            raw_body=raw_body,
+        )
+        assert authenticated.request_id == REQUEST_ID
+        assert verified.payload_integrity == "verified"
+
+    async def verify_async() -> str:
+        delivery = await AsyncDeliveryVerifier(
+            PROJECT_ID, issuer=ISSUER, jwks_url=jwks_server.url
+        ).verify_delivery(
+            headers={"Stormedo-Signature": token, "Stormedo-Request-Id": REQUEST_ID},
+            expected_url=DESTINATION,
+            method=METHOD,
+            raw_body=raw_body,
+        )
+        return delivery.payload_integrity
+
+    assert asyncio.run(verify_async()) == "verified"
+
+
+@pytest.mark.parametrize(
+    ("headers", "code"),
+    [
+        ({"stormedo-request-id": REQUEST_ID}, "missing_header"),
+        (_GetListHeaders(("stormedo-signature", "a.b.c")), "missing_header"),
+        ({"stormedo-signature": "", "stormedo-request-id": REQUEST_ID}, "missing_header"),
+        ({"stormedo-signature": [], "stormedo-request-id": REQUEST_ID}, "missing_header"),
+        ({"stormedo-signature": None, "stormedo-request-id": REQUEST_ID}, "missing_header"),
+        (
+            {"stormedo-signature": ["a.b.c", "a.b.c"], "stormedo-request-id": REQUEST_ID},
+            "duplicated_header",
+        ),
+        (
+            {
+                "stormedo-signature": "a.b.c",
+                "Stormedo-Signature": "a.b.c",
+                "stormedo-request-id": REQUEST_ID,
+            },
+            "duplicated_header",
+        ),
+        (
+            [
+                ("stormedo-signature", "a.b.c"),
+                ("stormedo-signature", "a.b.c"),
+                ("stormedo-request-id", REQUEST_ID),
+            ],
+            "duplicated_header",
+        ),
+        (
+            _GetAllHeaders(
+                ("Stormedo-Signature", "a.b.c"),
+                ("stormedo-signature", "a.b.c"),
+                ("stormedo-request-id", REQUEST_ID),
+            ),
+            "duplicated_header",
+        ),
+        (
+            {"stormedo-signature": "a.b.c, a.b.c", "stormedo-request-id": REQUEST_ID},
+            "duplicated_header",
+        ),
+        (
+            {"stormedo-signature": "a.b.c", "stormedo-request-id": f"{REQUEST_ID},req_other"},
+            "duplicated_header",
+        ),
+    ],
+)
+def test_missing_and_repeated_delivery_headers_fail_before_jwks_fetch(
+    jwks_server: _JwksServer, headers: Any, code: str
+) -> None:
+    with pytest.raises(DeliveryVerificationError) as raised:
+        _verifier(jwks_server).authenticate_delivery(
+            headers=headers, expected_url=DESTINATION, method=METHOD
+        )
+    assert raised.value.code == code
+    assert jwks_server.state.requests == 0
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"headers": {}, "signature": "a.b.c"},
+        {"headers": {}, "request_id": REQUEST_ID},
+        {},
+        {"signature": "a.b.c"},
+        {"headers": "stormedo-signature: a.b.c"},
+        {"headers": 5},
+        {"headers": [("stormedo-signature",)]},
+    ],
+)
+def test_delivery_header_input_forms_are_validated(arguments: dict[str, Any]) -> None:
+    verifier = DeliveryVerifier(PROJECT_ID, jwks_url="http://127.0.0.1:1/keys")
+    async_verifier = AsyncDeliveryVerifier(PROJECT_ID, jwks_url="http://127.0.0.1:1/keys")
+    context: dict[str, Any] = {"expected_url": DESTINATION, "method": METHOD}
+
+    with pytest.raises(TypeError):
+        verifier.authenticate_delivery(**context, **arguments)
+    with pytest.raises(TypeError):
+        verifier.verify_delivery(**context, **arguments, raw_body=b"")
+    with pytest.raises(TypeError):
+        asyncio.run(async_verifier.authenticate_delivery(**context, **arguments))
+
+    with pytest.raises(DeliveryVerificationError) as raised:
+        verifier.authenticate_delivery(
+            signature=None, request_id=None, **context  # type: ignore[call-overload]
+        )
+    assert raised.value.code == "missing_header"
+
+
 def _signing_fixture(kid: str) -> _SigningFixture:
     private_key = Ed25519PrivateKey.generate()
     public_bytes = private_key.public_key().public_bytes(
@@ -519,6 +684,16 @@ def test_backend_generated_delivery_fixtures(jwks_server, monkeypatch):
             raw_body=base64.b64decode(item["body_base64"]),
         )
         assert verifier.verify_delivery(**args).payload_integrity == "verified"
+        from_headers = verifier.verify_delivery(
+            headers={
+                "Stormedo-Signature": item["signature"],
+                "Stormedo-Request-Id": item["request_id"],
+            },
+            expected_url=fixture["expected_url"],
+            method=fixture["method"],
+            raw_body=args["raw_body"],
+        )
+        assert from_headers.request_id == item["request_id"]
         with pytest.raises(DeliveryVerificationError) as error:
             verifier.verify_delivery(**{**args, "raw_body": args["raw_body"] + b"\x01"})
         assert error.value.code == "body_mismatch"

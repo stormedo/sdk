@@ -220,10 +220,36 @@ delivery = verifier.verify_delivery(
 assert delivery.payload_integrity == "verified"
 ```
 
+## Pass the request headers
+
+Both methods on both verifiers also accept the request's headers as the
+keyword-only `headers` argument instead of `signature` and `request_id`. The SDK
+reads `Stormedo-Signature` and `Stormedo-Request-Id` from them, matching names
+case-insensitively:
+
+```python
+delivery = verifier.verify_delivery(
+    headers=request.headers,
+    expected_url="https://example.com/webhooks/stormedo",
+    method="POST",
+    raw_body=raw_body,
+)
+```
+
+`headers` can be `request.headers` from FastAPI or Starlette, Flask or
+Werkzeug, Django, and aiohttp, any mapping of header names to values, or an
+iterable of `(name, value)` pairs such as the ASGI `scope["headers"]` list.
+A missing or empty header raises `DeliveryVerificationError` with
+`missing_header`. A header sent more than once, present under two names that
+differ only by case, or containing a comma raises `duplicated_header`. Passing
+`headers` together with `signature` or `request_id`, or passing neither, raises
+`TypeError`.
+
 ## Receiver responsibilities
 
 - Reject missing or duplicated `Stormedo-Signature` and
-  `Stormedo-Request-Id` headers before calling the core verifier.
+  `Stormedo-Request-Id` headers before calling the core verifier, or pass
+  `headers` and let the SDK check them.
 - Treat `Stormedo-Attempt` and `Stormedo-Max-Attempts` as unsigned hints.
   The signature does not cover them, so do not rely on them for security
   decisions.

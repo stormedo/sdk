@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `authenticateDelivery` and `verifyDelivery` accept `headers` instead of `signature` and `requestId`: a Fetch `Headers` object or a Node.js header record. The SDK reads `Stormedo-Signature` and `Stormedo-Request-Id` case-insensitively, throws `missing_header` for an absent or empty header and `duplicated_header` for a repeated, case-duplicated, or comma-joined one. Passing both forms or neither throws `TypeError`. New exported types: `DeliveryHeaders`, `AuthenticateDeliveryFromHeadersInput`, and `VerifyDeliveryFromHeadersInput`. Existing calls and types are unchanged.
+
 ## 0.3.0
 
 Requires the Stormedo API version that returns `max_wait_seconds` on request detail and schedules. Earlier API versions omit it, which raises `invalid_response` from `getRequest`, `getSchedule`, and every method that returns a schedule.

@@ -199,10 +199,34 @@ const delivery = await verifier.verifyDelivery({
 delivery.payloadIntegrity; // "verified"
 ```
 
+## Pass the request headers
+
+Both methods also accept the request's headers instead of `signature` and
+`requestId`. The SDK reads `Stormedo-Signature` and `Stormedo-Request-Id` from
+them, matching names case-insensitively:
+
+```ts
+const delivery = await verifier.verifyDelivery({
+  headers: request.headers,
+  expectedUrl: "https://example.com/webhooks/stormedo",
+  method: "POST",
+  rawBody,
+});
+```
+
+`headers` can be a Fetch `Headers` object (Next.js, Hono, Workers) or a Node.js
+header record such as `req.headers` or `req.headersDistinct` (Express,
+Fastify). A missing or empty header throws `DeliveryVerificationError` with
+`missing_header`. A header sent more than once, present under two names that
+differ only by case, or containing a comma throws `duplicated_header`. Passing
+`headers` together with `signature` or `requestId`, or passing neither, throws
+`TypeError`.
+
 ## Receiver responsibilities
 
 - Reject missing or duplicated `Stormedo-Signature` and
-  `Stormedo-Request-Id` headers before calling the core verifier.
+  `Stormedo-Request-Id` headers before calling the core verifier, or pass
+  `headers` and let the SDK check them.
 - Treat `Stormedo-Attempt` and `Stormedo-Max-Attempts` as unsigned hints.
   The signature does not cover them, so do not rely on them for security
   decisions.

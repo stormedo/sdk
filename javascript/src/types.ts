@@ -14,6 +14,23 @@ export interface VerifyDeliveryInput extends AuthenticateDeliveryInput {
 	readonly rawBody: Uint8Array;
 }
 
+export type DeliveryHeaders =
+	| Headers
+	| Readonly<Record<string, string | readonly string[] | undefined>>;
+
+export interface AuthenticateDeliveryFromHeadersInput {
+	readonly headers: DeliveryHeaders;
+	readonly signature?: never;
+	readonly requestId?: never;
+	readonly expectedUrl: string;
+	readonly method: string;
+}
+
+export interface VerifyDeliveryFromHeadersInput
+	extends AuthenticateDeliveryFromHeadersInput {
+	readonly rawBody: Uint8Array;
+}
+
 export interface AuthenticatedDelivery {
 	readonly requestId: string;
 	readonly projectId: string;

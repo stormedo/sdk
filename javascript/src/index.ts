@@ -44,10 +44,13 @@ export {
 	StormedoError,
 } from "./errors.js";
 export type {
+	AuthenticateDeliveryFromHeadersInput,
 	AuthenticateDeliveryInput,
 	AuthenticatedDelivery,
+	DeliveryHeaders,
 	DeliveryVerifierOptions,
 	VerifiedDelivery,
+	VerifyDeliveryFromHeadersInput,
 	VerifyDeliveryInput,
 } from "./types.js";
 export { DeliveryVerifier } from "./verifier.js";

@@ -108,6 +108,15 @@ application configuration. Framework code must reject missing or duplicated
 Stormedo headers and capture raw bytes before JSON, form, or text parsing when
 complete verification is required.
 
+Callers can instead pass the request's headers object. The SDK then finds
+`Stormedo-Signature` and `Stormedo-Request-Id` case-insensitively and applies
+the same rules in every language: an absent or empty header fails with
+`missing_header`; more than one value, two names that differ only by case, or a
+value containing a comma fails with `duplicated_header`, because frameworks and
+proxies join repeated headers with commas and a valid token or request ID never
+contains one. Passing headers together with the individual values, or neither,
+is invalid input, not a verification error.
+
 The SDK does not perform business side effects or provide durable request-ID
 deduplication. The receiving application must persist the validated request ID
 atomically with its business side effect. Committing the ID first can lose work after a crash.

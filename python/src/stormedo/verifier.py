@@ -6,8 +6,10 @@ import hashlib
 import hmac
 import re
 import time
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any, Protocol, Union, cast, overload
 from urllib.parse import quote
 
 from cryptography.exceptions import InvalidSignature
@@ -28,6 +30,20 @@ _MAX_REQUEST_ID_BYTES = 255
 _CLOCK_TOLERANCE_SECONDS = 60
 _BASE64URL = re.compile(r"^[A-Za-z0-9_-]+$")
 _BODY_DIGEST = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_SIGNATURE_HEADER = "stormedo-signature"
+_REQUEST_ID_HEADER = "stormedo-request-id"
+_UNSET: Any = object()
+
+
+class _MultiValueHeaders(Protocol):
+    def get_all(self, name: str) -> Any: ...
+
+
+DeliveryHeaders = Union[
+    Mapping[str, Any],
+    _MultiValueHeaders,
+    Iterable[tuple[Union[str, bytes], Union[str, bytes]]],
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +78,7 @@ class DeliveryVerifier:
         )
         self._jwks = get_project_jwks_cache(resolved_jwks_url)
 
+    @overload
     def authenticate_delivery(
         self,
         *,
@@ -69,10 +86,31 @@ class DeliveryVerifier:
         request_id: str,
         expected_url: str,
         method: str,
+    ) -> AuthenticatedDelivery: ...
+
+    @overload
+    def authenticate_delivery(
+        self,
+        *,
+        headers: DeliveryHeaders,
+        expected_url: str,
+        method: str,
+    ) -> AuthenticatedDelivery: ...
+
+    def authenticate_delivery(
+        self,
+        *,
+        expected_url: str,
+        method: str,
+        signature: str = _UNSET,
+        request_id: str = _UNSET,
+        headers: DeliveryHeaders = _UNSET,
     ) -> AuthenticatedDelivery:
+        signature, request_id = _delivery_headers(signature, request_id, headers)
         context = self._authenticate(signature, request_id, expected_url, method)
         return _authenticated_delivery(context)
 
+    @overload
     def verify_delivery(
         self,
         *,
@@ -81,8 +119,30 @@ class DeliveryVerifier:
         expected_url: str,
         method: str,
         raw_body: bytes | bytearray | memoryview,
+    ) -> VerifiedDelivery: ...
+
+    @overload
+    def verify_delivery(
+        self,
+        *,
+        headers: DeliveryHeaders,
+        expected_url: str,
+        method: str,
+        raw_body: bytes | bytearray | memoryview,
+    ) -> VerifiedDelivery: ...
+
+    def verify_delivery(
+        self,
+        *,
+        expected_url: str,
+        method: str,
+        raw_body: bytes | bytearray | memoryview,
+        signature: str = _UNSET,
+        request_id: str = _UNSET,
+        headers: DeliveryHeaders = _UNSET,
     ) -> VerifiedDelivery:
         _validate_raw_body(raw_body)
+        signature, request_id = _delivery_headers(signature, request_id, headers)
         context = self._authenticate(signature, request_id, expected_url, method)
         return _verify_body(context, raw_body)
 
@@ -115,6 +175,7 @@ class AsyncDeliveryVerifier:
         )
         self._jwks_url = validate_jwks_url(resolved_jwks_url)
 
+    @overload
     async def authenticate_delivery(
         self,
         *,
@@ -122,10 +183,31 @@ class AsyncDeliveryVerifier:
         request_id: str,
         expected_url: str,
         method: str,
+    ) -> AuthenticatedDelivery: ...
+
+    @overload
+    async def authenticate_delivery(
+        self,
+        *,
+        headers: DeliveryHeaders,
+        expected_url: str,
+        method: str,
+    ) -> AuthenticatedDelivery: ...
+
+    async def authenticate_delivery(
+        self,
+        *,
+        expected_url: str,
+        method: str,
+        signature: str = _UNSET,
+        request_id: str = _UNSET,
+        headers: DeliveryHeaders = _UNSET,
     ) -> AuthenticatedDelivery:
+        signature, request_id = _delivery_headers(signature, request_id, headers)
         context = await self._authenticate(signature, request_id, expected_url, method)
         return _authenticated_delivery(context)
 
+    @overload
     async def verify_delivery(
         self,
         *,
@@ -134,8 +216,30 @@ class AsyncDeliveryVerifier:
         expected_url: str,
         method: str,
         raw_body: bytes | bytearray | memoryview,
+    ) -> VerifiedDelivery: ...
+
+    @overload
+    async def verify_delivery(
+        self,
+        *,
+        headers: DeliveryHeaders,
+        expected_url: str,
+        method: str,
+        raw_body: bytes | bytearray | memoryview,
+    ) -> VerifiedDelivery: ...
+
+    async def verify_delivery(
+        self,
+        *,
+        expected_url: str,
+        method: str,
+        raw_body: bytes | bytearray | memoryview,
+        signature: str = _UNSET,
+        request_id: str = _UNSET,
+        headers: DeliveryHeaders = _UNSET,
     ) -> VerifiedDelivery:
         _validate_raw_body(raw_body)
+        signature, request_id = _delivery_headers(signature, request_id, headers)
         context = await self._authenticate(signature, request_id, expected_url, method)
         return _verify_body(context, raw_body)
 
@@ -153,6 +257,72 @@ class AsyncDeliveryVerifier:
             issuer=self._issuer,
             project_id=self._project_id,
         )
+
+
+def _delivery_headers(
+    signature: str, request_id: str, headers: DeliveryHeaders
+) -> tuple[str, str]:
+    if headers is _UNSET:
+        if signature is _UNSET or request_id is _UNSET:
+            raise TypeError("pass either headers or both signature and request_id")
+        return signature, request_id
+    if signature is not _UNSET or request_id is not _UNSET:
+        raise TypeError("pass either headers or signature and request_id, not both")
+    return (
+        _single_header(headers, _SIGNATURE_HEADER),
+        _single_header(headers, _REQUEST_ID_HEADER),
+    )
+
+
+def _single_header(headers: DeliveryHeaders, name: str) -> str:
+    values = _header_values(headers, name)
+    if len(values) > 1:
+        raise verification_error("duplicated_header")
+    value = values[0] if values else None
+    if isinstance(value, bytes):
+        value = value.decode("latin-1")
+    if not isinstance(value, str) or not value:
+        raise verification_error("missing_header")
+    if "," in value:
+        raise verification_error("duplicated_header")
+    return value
+
+
+def _header_values(headers: object, name: str) -> list[object]:
+    if isinstance(headers, (str, bytes, bytearray, memoryview)):
+        raise TypeError(_HEADERS_TYPE_MESSAGE)
+    getlist = getattr(headers, "getlist", None)
+    if callable(getlist):
+        return list(getlist(name))
+    getall = getattr(headers, "getall", None)
+    if callable(getall):
+        return list(getall(name, ()))
+    get_all = getattr(headers, "get_all", None)
+    if callable(get_all):
+        return list(get_all(name) or ())
+    pairs = headers.items() if isinstance(headers, Mapping) else headers
+    if not isinstance(pairs, Iterable):
+        raise TypeError(_HEADERS_TYPE_MESSAGE)
+    values: list[object] = []
+    for pair in pairs:
+        if not isinstance(pair, tuple) or len(pair) != 2:
+            raise TypeError(_HEADERS_TYPE_MESSAGE)
+        key, value = cast("tuple[object, object]", pair)
+        if isinstance(key, bytes):
+            key = key.decode("latin-1")
+        if not isinstance(key, str) or key.lower() != name:
+            continue
+        if isinstance(value, (list, tuple)):
+            values.extend(cast("list[object] | tuple[object, ...]", value))
+        elif value is not None:
+            values.append(value)
+    return values
+
+
+_HEADERS_TYPE_MESSAGE = (
+    "headers must be a header mapping, a framework header object, "
+    "or an iterable of (name, value) pairs"
+)
 
 
 def _parse_token(signature: str, request_id: str) -> _TokenParts:

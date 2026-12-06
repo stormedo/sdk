@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `authenticate_delivery` and `verify_delivery` on `DeliveryVerifier` and `AsyncDeliveryVerifier` accept a keyword-only `headers` argument instead of `signature` and `request_id`: the header object from FastAPI, Starlette, Flask, Werkzeug, Django, or aiohttp, a mapping, or an iterable of `(name, value)` pairs. The SDK reads `Stormedo-Signature` and `Stormedo-Request-Id` case-insensitively, raises `missing_header` for an absent or empty header and `duplicated_header` for a repeated, case-duplicated, or comma-joined one. Passing both forms or neither raises `TypeError`. `DeliveryHeaders` is exported for type hints. Existing calls are unchanged.
+
 ## 0.3.0
 
 Requires the Stormedo API version that returns `max_wait_seconds` on request detail and schedules. Earlier API versions omit it, which raises `invalid_response` from `get_request`, `get_schedule`, and every method that returns a schedule.

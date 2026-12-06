@@ -423,6 +423,113 @@ test("rejects duplicated claims after signature verification", async (context) =
 	);
 });
 
+test("reads delivery headers from Fetch Headers and Node header records", async (context) => {
+	const signing = await signingFixture("key_active");
+	const jwks = await jwksServer(context, () => [signing.publicJwk]);
+	const rawBody = new TextEncoder().encode("payload");
+	const token = await deliveryToken(signing, rawBody);
+	const verifier = new DeliveryVerifier(PROJECT_ID, {
+		issuer: ISSUER,
+		jwksUrl: jwks.url,
+	});
+
+	for (const headers of [
+		new Headers({ "Stormedo-Signature": token, "Stormedo-Request-Id": REQUEST_ID }),
+		{ "stormedo-signature": token, "stormedo-request-id": REQUEST_ID, host: "receiver.example.com" },
+		{ "Stormedo-Signature": [token], "STORMEDO-REQUEST-ID": [REQUEST_ID], accept: undefined },
+	]) {
+		const authenticated = await verifier.authenticateDelivery({
+			headers,
+			expectedUrl: DESTINATION,
+			method: METHOD,
+		});
+		assert.equal(authenticated.payloadIntegrity, "unchecked");
+		assert.equal(authenticated.requestId, REQUEST_ID);
+		const verified = await verifier.verifyDelivery({
+			headers,
+			expectedUrl: DESTINATION,
+			method: METHOD,
+			rawBody,
+		});
+		assert.equal(verified.payloadIntegrity, "verified");
+	}
+
+	await assert.rejects(
+		verifier.authenticateDelivery({
+			headers: { "stormedo-signature": token, "stormedo-request-id": "req_other" },
+			expectedUrl: DESTINATION,
+			method: METHOD,
+		}),
+		(error) => verificationCode(error, "request_id_mismatch"),
+	);
+});
+
+test("rejects missing and repeated delivery headers before fetching keys", async (context) => {
+	const signing = await signingFixture("key_active");
+	const jwks = await jwksServer(context, () => [signing.publicJwk]);
+	const token = await deliveryToken(signing, new TextEncoder().encode("payload"));
+	const verifier = new DeliveryVerifier(PROJECT_ID, {
+		issuer: ISSUER,
+		jwksUrl: jwks.url,
+	});
+	const appended = new Headers({ "stormedo-request-id": REQUEST_ID });
+	appended.append("stormedo-signature", token);
+	appended.append("stormedo-signature", token);
+
+	for (const [headers, code] of [
+		[new Headers({ "stormedo-signature": token }), "missing_header"],
+		[{ "stormedo-request-id": REQUEST_ID }, "missing_header"],
+		[{ "stormedo-signature": "", "stormedo-request-id": REQUEST_ID }, "missing_header"],
+		[{ "stormedo-signature": [], "stormedo-request-id": REQUEST_ID }, "missing_header"],
+		[{ "stormedo-signature": undefined, "stormedo-request-id": REQUEST_ID }, "missing_header"],
+		[{ "stormedo-signature": [token, token], "stormedo-request-id": REQUEST_ID }, "duplicated_header"],
+		[
+			{ "stormedo-signature": token, "Stormedo-Signature": token, "stormedo-request-id": REQUEST_ID },
+			"duplicated_header",
+		],
+		[{ "stormedo-signature": `${token}, ${token}`, "stormedo-request-id": REQUEST_ID }, "duplicated_header"],
+		[{ "stormedo-signature": token, "stormedo-request-id": `${REQUEST_ID},req_other` }, "duplicated_header"],
+		[appended, "duplicated_header"],
+	]) {
+		await assert.rejects(
+			verifier.authenticateDelivery({ headers, expectedUrl: DESTINATION, method: METHOD }),
+			(error) => verificationCode(error, code),
+		);
+	}
+	assert.equal(jwks.requestCount(), 0);
+});
+
+test("requires exactly one way to pass delivery headers", async () => {
+	const verifier = new DeliveryVerifier(PROJECT_ID, {
+		issuer: ISSUER,
+		jwksUrl: "http://127.0.0.1:1/keys",
+	});
+	const headers = { "stormedo-signature": "a.b.c", "stormedo-request-id": REQUEST_ID };
+
+	for (const input of [
+		{ headers, signature: "a.b.c", expectedUrl: DESTINATION, method: METHOD },
+		{ headers, requestId: REQUEST_ID, expectedUrl: DESTINATION, method: METHOD },
+		{ expectedUrl: DESTINATION, method: METHOD },
+		{ headers: "stormedo-signature: a.b.c", expectedUrl: DESTINATION, method: METHOD },
+	]) {
+		await assert.rejects(verifier.authenticateDelivery(input), TypeError);
+		await assert.rejects(
+			verifier.verifyDelivery({ ...input, rawBody: new Uint8Array() }),
+			TypeError,
+		);
+	}
+
+	await assert.rejects(
+		verifier.authenticateDelivery({
+			signature: undefined,
+			requestId: undefined,
+			expectedUrl: DESTINATION,
+			method: METHOD,
+		}),
+		(error) => verificationCode(error, "missing_header"),
+	);
+});
+
 async function signingFixture(kid) {
 	const { privateKey, publicKey } = await generateKeyPair("EdDSA", {
 		crv: "Ed25519",
@@ -506,6 +613,8 @@ test("verifies backend-generated JSON, binary, and empty delivery fixtures", asy
     const input = { signature: item.signature, requestId: item.request_id, expectedUrl: fixture.expected_url, method: fixture.method, rawBody: Buffer.from(item.body_base64, 'base64') };
     const verified = await verifier.verifyDelivery(input);
     assert.equal(verified.payloadIntegrity, 'verified');
+    const fromHeaders = await verifier.verifyDelivery({ headers: new Headers({ 'Stormedo-Signature': item.signature, 'Stormedo-Request-Id': item.request_id }), expectedUrl: fixture.expected_url, method: fixture.method, rawBody: input.rawBody });
+    assert.equal(fromHeaders.requestId, item.request_id);
     await assert.rejects(verifier.verifyDelivery({ ...input, rawBody: Buffer.concat([input.rawBody, Buffer.from([1])]) }), (error) => verificationCode(error, 'body_mismatch'));
     await assert.rejects(verifier.verifyDelivery({ ...input, expectedUrl: `${fixture.expected_url}&changed=1` }), (error) => verificationCode(error, 'audience_mismatch'));
   }
