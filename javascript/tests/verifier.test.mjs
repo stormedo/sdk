@@ -499,7 +499,7 @@ test("rejects missing and repeated delivery headers before fetching keys", async
 	assert.equal(jwks.requestCount(), 0);
 });
 
-test("requires exactly one way to pass delivery headers", async () => {
+test("rejects headers passed together with header values", async () => {
 	const verifier = new DeliveryVerifier(PROJECT_ID, {
 		issuer: ISSUER,
 		jwksUrl: "http://127.0.0.1:1/keys",
@@ -509,7 +509,6 @@ test("requires exactly one way to pass delivery headers", async () => {
 	for (const input of [
 		{ headers, signature: "a.b.c", expectedUrl: DESTINATION, method: METHOD },
 		{ headers, requestId: REQUEST_ID, expectedUrl: DESTINATION, method: METHOD },
-		{ expectedUrl: DESTINATION, method: METHOD },
 		{ headers: "stormedo-signature: a.b.c", expectedUrl: DESTINATION, method: METHOD },
 	]) {
 		await assert.rejects(verifier.authenticateDelivery(input), TypeError);
@@ -519,15 +518,19 @@ test("requires exactly one way to pass delivery headers", async () => {
 		);
 	}
 
-	await assert.rejects(
-		verifier.authenticateDelivery({
-			signature: undefined,
-			requestId: undefined,
-			expectedUrl: DESTINATION,
-			method: METHOD,
-		}),
-		(error) => verificationCode(error, "missing_header"),
-	);
+	for (const input of [
+		{ signature: undefined, requestId: undefined, expectedUrl: DESTINATION, method: METHOD },
+		{ expectedUrl: DESTINATION, method: METHOD },
+	]) {
+		await assert.rejects(
+			verifier.authenticateDelivery(input),
+			(error) => verificationCode(error, "missing_header"),
+		);
+		await assert.rejects(
+			verifier.verifyDelivery({ ...input, rawBody: new Uint8Array() }),
+			(error) => verificationCode(error, "missing_header"),
+		);
+	}
 });
 
 async function signingFixture(kid) {

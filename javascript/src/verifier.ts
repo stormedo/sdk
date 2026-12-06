@@ -159,9 +159,6 @@ function resolveInput(
 		readonly requestId?: unknown;
 	} = input;
 	if (candidate.headers === undefined) {
-		if (!("signature" in candidate) && !("requestId" in candidate)) {
-			throw new TypeError("Pass either headers or signature and requestId.");
-		}
 		return input as AuthenticateDeliveryInput;
 	}
 	if (candidate.signature !== undefined || candidate.requestId !== undefined) {

@@ -219,8 +219,8 @@ header record such as `req.headers` or `req.headersDistinct` (Express,
 Fastify). A missing or empty header throws `DeliveryVerificationError` with
 `missing_header`. A header sent more than once, present under two names that
 differ only by case, or containing a comma throws `duplicated_header`. Passing
-`headers` together with `signature` or `requestId`, or passing neither, throws
-`TypeError`.
+`headers` together with `signature` or `requestId` throws `TypeError`. Without
+`headers`, missing `signature` and `requestId` still fail with `missing_header`.
 
 ## Receiver responsibilities
 
