@@ -240,7 +240,9 @@ test("creates an interval schedule from native SDK inputs", async (t) => {
 				},
 				status: "active",
 				url: "https://example.com/inventory/sync",
+				method: "PUT",
 				max_attempts: 4,
+				timeout_seconds: 120,
 				next_run_at: startsAt.toISOString(),
 				last_run_at: null,
 				last_run_outcome: null,
@@ -259,7 +261,9 @@ test("creates an interval schedule from native SDK inputs", async (t) => {
 		name: "sync-inventory",
 		timing: intervalTiming({ hours: 1, minutes: 30, startsAt }),
 		url: "https://example.com/inventory/sync",
+		method: "PUT",
 		body: { fullSync: true },
+		timeout: { minutes: 2 },
 		maxAttempts: 4,
 	});
 
@@ -273,11 +277,63 @@ test("creates an interval schedule from native SDK inputs", async (t) => {
 		},
 		request: {
 			url: "https://example.com/inventory/sync",
+			method: "PUT",
 			body: { fullSync: true },
+			timeout: "120s",
 			retry: { max_attempts: 4 },
 		},
 	});
+	assert.equal(schedule.method, "PUT");
 	assert.equal(schedule.maxAttempts, 4);
+	assert.equal(schedule.timeoutSeconds, 120);
+});
+
+test("updates a schedule request method and timeout", async (t) => {
+	let call;
+	t.mock.method(globalThis, "fetch", async (input, init) => {
+		call = { input: String(input), init };
+		return apiResponse(
+			{
+				id: "sch_123",
+				name: "purge-cache",
+				timing: { type: "cron", expression: "0 * * * *", timezone: "UTC" },
+				status: "active",
+				url: "https://example.com/cache",
+				method: "DELETE",
+				max_attempts: 7,
+				timeout_seconds: 45,
+				next_run_at: "2026-08-22T11:00:00Z",
+				last_run_at: null,
+				last_run_outcome: null,
+				created_at: "2026-08-22T10:00:00Z",
+				updated_at: "2026-08-22T10:30:00Z",
+			},
+			null,
+			200,
+		);
+	});
+
+	const schedule = await new Stormedo("sm_key_test_secret", {
+		baseUrl: "https://api.stormedo.test/",
+	}).updateSchedule("sch_123", {
+		request: {
+			url: "https://example.com/cache",
+			method: "DELETE",
+			timeout: { seconds: 45 },
+		},
+	});
+
+	assert.equal(call.input, "https://api.stormedo.test/schedules/sch_123");
+	assert.equal(call.init.method, "PATCH");
+	assert.deepEqual(JSON.parse(call.init.body), {
+		request: {
+			url: "https://example.com/cache",
+			method: "DELETE",
+			timeout: "45s",
+		},
+	});
+	assert.equal(schedule.method, "DELETE");
+	assert.equal(schedule.timeoutSeconds, 45);
 });
 
 test("parses a schedule with an unknown timing type", async (t) => {
@@ -290,9 +346,11 @@ test("parses a schedule with an unknown timing type", async (t) => {
 				status: "active",
 				request: {
 					url: "https://example.com/launch",
+					method: "GET",
 					body: null,
 					headers: {},
 					max_attempts: 7,
+					timeout_seconds: 50,
 				},
 				next_run_at: "2026-09-13T00:00:00Z",
 				last_run_at: null,
@@ -310,7 +368,9 @@ test("parses a schedule with an unknown timing type", async (t) => {
 	);
 
 	assert.deepEqual(schedule.timing, { type: "unknown", rawType: "once" });
+	assert.equal(schedule.request.method, "GET");
 	assert.equal(schedule.request.maxAttempts, 7);
+	assert.equal(schedule.request.timeoutSeconds, 50);
 });
 
 test("rejects invalid schedule timing before submission", async () => {
@@ -327,6 +387,24 @@ test("rejects invalid schedule timing before submission", async () => {
 			url: "https://example.com/inventory/sync",
 		}),
 		TypeError,
+	);
+	await assert.rejects(
+		stormedo.createSchedule({
+			name: "sync-inventory",
+			timing: cronTiming("0 * * * *", "UTC"),
+			url: "https://example.com/inventory/sync",
+			timeout: { minutes: 6 },
+		}),
+		RangeError,
+	);
+	await assert.rejects(
+		stormedo.updateSchedule("sch_123", {
+			request: {
+				url: "https://example.com/inventory/sync",
+				timeout: { seconds: 0 },
+			},
+		}),
+		RangeError,
 	);
 });
 

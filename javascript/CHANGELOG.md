@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add optional `method` and `timeout` to `ScheduleRequest` for `createSchedule` and `updateSchedule`. They are sent as `request.method` and `request.timeout` with the same validation as `send`, so an invalid timeout throws `RangeError` before the request.
+- Add `method` and `timeoutSeconds` to `ScheduleSummary` and `ScheduleRequestDefinition`. Requires the Stormedo API version that returns `method` and `timeout_seconds` on schedules. Earlier API versions omit them, which raises `invalid_response`.
+
 ## 0.1.0
 
 First stable release for public use. It includes:

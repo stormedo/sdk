@@ -101,7 +101,9 @@ schedule = stormedo.create_schedule(
     name="sync-inventory",
     timing=cron_timing("0 */6 * * *", "Asia/Kolkata"),
     url="https://example.com/inventory/sync",
+    method="PUT",
     body={"full_sync": True},
+    timeout=timedelta(minutes=2),
     max_attempts=4,
 )
 
@@ -115,6 +117,13 @@ stormedo.update_schedule(
 `interval_timing` accepts a `timedelta` containing a whole number of minutes
 from one minute through 30 days. Pass a future timezone-aware `datetime` as
 `starts_at` to choose the first run time.
+
+Schedule `method` and `timeout` follow the same rules as `send`. `method`
+defaults to `POST`. `timeout` is the per-attempt timeout as a `timedelta` from
+1 second through 5 minutes and defaults to 50 seconds. Schedule responses
+include `method` and `timeout_seconds`. `update_schedule` with `request`
+replaces the whole request definition, so an omitted `method` or `timeout`
+resets to its default.
 
 ## Configure delivery verification
 

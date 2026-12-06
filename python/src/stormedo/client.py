@@ -195,8 +195,10 @@ class Stormedo:
         name: str,
         timing: ScheduleTiming,
         url: str,
+        method: RequestMethod | None = None,
         body: JsonValue | _Unset = _UNSET,
         headers: Mapping[str, str] | None = None,
+        timeout: timedelta | None = None,
         max_attempts: int | None = None,
         idempotency_key: str | None = None,
     ) -> ScheduleSummary:
@@ -205,8 +207,10 @@ class Stormedo:
                 name=name,
                 timing=timing,
                 url=url,
+                method=method,
                 body=body,
                 headers=headers,
+                timeout=timeout,
                 max_attempts=max_attempts,
                 idempotency_key=idempotency_key,
             ),
@@ -427,8 +431,10 @@ class AsyncStormedo:
         name: str,
         timing: ScheduleTiming,
         url: str,
+        method: RequestMethod | None = None,
         body: JsonValue | _Unset = _UNSET,
         headers: Mapping[str, str] | None = None,
+        timeout: timedelta | None = None,
         max_attempts: int | None = None,
         idempotency_key: str | None = None,
     ) -> ScheduleSummary:
@@ -437,8 +443,10 @@ class AsyncStormedo:
                 name=name,
                 timing=timing,
                 url=url,
+                method=method,
                 body=body,
                 headers=headers,
+                timeout=timeout,
                 max_attempts=max_attempts,
                 idempotency_key=idempotency_key,
             ),
@@ -665,7 +673,7 @@ def _delivery_timing_payload(
     }
 
 
-def _duration_seconds(value: timedelta, name: str, maximum: timedelta) -> int:
+def _duration_seconds(value: object, name: str, maximum: timedelta) -> int:
     if not isinstance(value, timedelta):
         raise TypeError(f"{name} must be a timedelta")
     if value % _ONE_SECOND != timedelta():
@@ -736,17 +744,23 @@ def _create_schedule_spec(
     name: str,
     timing: ScheduleTiming,
     url: str,
+    method: RequestMethod | None,
     body: JsonValue | _Unset,
     headers: Mapping[str, str] | None,
+    timeout: timedelta | None,
     max_attempts: int | None,
     idempotency_key: str | None,
 ) -> _RequestSpec:
     _validate_schedule_name(name)
     request: dict[str, object] = {"url": url}
+    if method is not None:
+        request["method"] = method
     if not isinstance(body, _Unset):
         request["body"] = body
     if headers is not None:
         request["headers"] = dict(headers)
+    if timeout is not None:
+        request["timeout"] = timeout
     if max_attempts is not None:
         request["max_attempts"] = max_attempts
     payload = {
@@ -823,7 +837,16 @@ def _schedule_request_payload(request: Mapping[str, object]) -> dict[str, object
     _validate_schedule_url(url)
     max_attempts = request.get("max_attempts")
     _validate_max_attempts(max_attempts)
-    payload = {name: value for name, value in request.items() if name != "max_attempts"}
+    timeout = request.get("timeout")
+    payload = {
+        name: value
+        for name, value in request.items()
+        if name not in ("max_attempts", "timeout")
+    }
+    if timeout is not None:
+        payload["timeout"] = (
+            f"{_duration_seconds(timeout, 'request timeout', _MAX_DELIVERY_TIMEOUT)}s"
+        )
     if max_attempts is not None:
         payload["retry"] = {"max_attempts": max_attempts}
     return payload
@@ -1076,7 +1099,9 @@ def _map_schedule_summary(value: object) -> ScheduleSummary:
         timing=_map_timing(data["timing"]),
         status=_string(data["status"]),
         url=_string(data["url"]),
+        method=_string(data["method"]),
         max_attempts=_integer(data["max_attempts"]),
+        timeout_seconds=_integer(data["timeout_seconds"]),
         next_run_at=_nullable(data["next_run_at"], _string),
         last_run_at=_nullable(data["last_run_at"], _string),
         last_run_outcome=_nullable(data["last_run_outcome"], _string),
@@ -1122,9 +1147,11 @@ def _map_schedule_request(value: object) -> ScheduleRequestDefinition:
     data = _as_dict(value)
     return ScheduleRequestDefinition(
         url=_string(data["url"]),
+        method=_string(data["method"]),
         body=data["body"],
         headers=_string_map(data["headers"]),
         max_attempts=_integer(data["max_attempts"]),
+        timeout_seconds=_integer(data["timeout_seconds"]),
     )
 
 

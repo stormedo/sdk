@@ -99,8 +99,10 @@ def interval_timing(
 
 class ScheduleRequest(TypedDict):
     url: str
+    method: NotRequired[RequestMethod]
     body: NotRequired[JsonValue]
     headers: NotRequired[dict[str, str]]
+    timeout: NotRequired[timedelta]
     max_attempts: NotRequired[int]
 
 
@@ -217,7 +219,9 @@ class ScheduleSummary:
     timing: ScheduleTimingDefinition
     status: ScheduleStatus | str
     url: str
+    method: RequestMethod | str
     max_attempts: int
+    timeout_seconds: int
     next_run_at: str | None
     last_run_at: str | None
     last_run_outcome: ScheduleRunOutcome | str | None
@@ -228,9 +232,11 @@ class ScheduleSummary:
 @dataclass(frozen=True, slots=True)
 class ScheduleRequestDefinition:
     url: str
+    method: RequestMethod | str
     body: JsonValue
     headers: dict[str, str]
     max_attempts: int
+    timeout_seconds: int
 
 
 @dataclass(frozen=True, slots=True)

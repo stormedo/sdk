@@ -131,8 +131,10 @@ export type ScheduleTiming = CronTiming | IntervalTiming;
 
 export interface ScheduleRequest {
 	readonly url: string;
+	readonly method?: RequestMethod;
 	readonly body?: JsonValue;
 	readonly headers?: Readonly<Record<string, string>>;
+	readonly timeout?: DeliveryDuration;
 	readonly maxAttempts?: number;
 }
 
@@ -175,7 +177,9 @@ export interface ScheduleSummary {
 	readonly timing: ScheduleTimingDefinition;
 	readonly status: "active" | "paused" | (string & {});
 	readonly url: string;
+	readonly method: RequestMethod | (string & {});
 	readonly maxAttempts: number;
+	readonly timeoutSeconds: number;
 	readonly nextRunAt: string | null;
 	readonly lastRunAt: string | null;
 	readonly lastRunOutcome:
@@ -189,9 +193,11 @@ export interface ScheduleSummary {
 
 export interface ScheduleRequestDefinition {
 	readonly url: string;
+	readonly method: RequestMethod | (string & {});
 	readonly body: JsonValue;
 	readonly headers: Readonly<Record<string, string>>;
 	readonly maxAttempts: number;
+	readonly timeoutSeconds: number;
 }
 
 export interface ScheduleDetail {

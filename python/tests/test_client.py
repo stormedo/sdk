@@ -8,6 +8,7 @@ import pytest
 from stormedo import (
     AsyncStormedo,
     BatchRequest,
+    ScheduleRequest,
     ScheduleTimingDefinition,
     Stormedo,
     StormedoError,
@@ -208,7 +209,9 @@ def test_create_schedule_uses_native_timing_and_flat_request_fields() -> None:
                 },
                 "status": "active",
                 "url": "https://example.com/inventory/sync",
+                "method": "PUT",
                 "max_attempts": 4,
+                "timeout_seconds": 120,
                 "next_run_at": starts_at.isoformat().replace("+00:00", "Z"),
                 "last_run_at": None,
                 "last_run_outcome": None,
@@ -227,12 +230,16 @@ def test_create_schedule_uses_native_timing_and_flat_request_fields() -> None:
         name="sync-inventory",
         timing=interval_timing(timedelta(minutes=15), starts_at=starts_at),
         url="https://example.com/inventory/sync",
+        method="PUT",
         body={"full_sync": True},
+        timeout=timedelta(minutes=2),
         max_attempts=4,
     )
     stormedo.close()
 
+    assert schedule.method == "PUT"
     assert schedule.max_attempts == 4
+    assert schedule.timeout_seconds == 120
 
     assert captured is not None
     assert json.loads(captured.content) == {
@@ -244,10 +251,94 @@ def test_create_schedule_uses_native_timing_and_flat_request_fields() -> None:
         },
         "request": {
             "url": "https://example.com/inventory/sync",
+            "method": "PUT",
             "body": {"full_sync": True},
+            "timeout": "120s",
             "retry": {"max_attempts": 4},
         },
     }
+
+
+def test_update_schedule_sends_method_and_timeout() -> None:
+    captured: httpx.Request | None = None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured
+        captured = request
+        return _api_response(
+            {
+                "id": "sch_123",
+                "name": "purge-cache",
+                "timing": {
+                    "type": "cron",
+                    "expression": "0 * * * *",
+                    "timezone": "UTC",
+                },
+                "status": "active",
+                "url": "https://example.com/cache",
+                "method": "DELETE",
+                "max_attempts": 7,
+                "timeout_seconds": 45,
+                "next_run_at": "2026-08-22T11:00:00Z",
+                "last_run_at": None,
+                "last_run_outcome": None,
+                "created_at": "2026-08-22T10:00:00Z",
+                "updated_at": "2026-08-22T10:30:00Z",
+            },
+            status=200,
+        )
+
+    stormedo = Stormedo(
+        "sm_key_test_secret",
+        base_url="https://api.stormedo.test/",
+        _transport=httpx.MockTransport(handler),
+    )
+    schedule = stormedo.update_schedule(
+        "sch_123",
+        request=ScheduleRequest(
+            url="https://example.com/cache",
+            method="DELETE",
+            timeout=timedelta(seconds=45),
+        ),
+    )
+    stormedo.close()
+
+    assert captured is not None
+    assert captured.method == "PATCH"
+    assert json.loads(captured.content) == {
+        "request": {
+            "url": "https://example.com/cache",
+            "method": "DELETE",
+            "timeout": "45s",
+        }
+    }
+    assert schedule.method == "DELETE"
+    assert schedule.timeout_seconds == 45
+
+
+def test_schedule_timeout_is_validated_before_submission() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("invalid timeout must not reach the API")
+
+    stormedo = Stormedo("sm_key_test_secret", _transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(ValueError):
+            stormedo.create_schedule(
+                name="sync-inventory",
+                timing=cron_timing("0 * * * *", "UTC"),
+                url="https://example.com/inventory/sync",
+                timeout=timedelta(minutes=6),
+            )
+        with pytest.raises(ValueError):
+            stormedo.update_schedule(
+                "sch_123",
+                request=ScheduleRequest(
+                    url="https://example.com/inventory/sync",
+                    timeout=timedelta(milliseconds=1500),
+                ),
+            )
+    finally:
+        stormedo.close()
 
 
 def test_schedule_with_unknown_timing_type_parses() -> None:
@@ -258,9 +349,11 @@ def test_schedule_with_unknown_timing_type_parses() -> None:
         "status": "active",
         "request": {
             "url": "https://example.com/launch",
+            "method": "GET",
             "body": None,
             "headers": {},
             "max_attempts": 7,
+            "timeout_seconds": 50,
         },
         "next_run_at": "2026-09-13T00:00:00Z",
         "last_run_at": None,
@@ -276,7 +369,9 @@ def test_schedule_with_unknown_timing_type_parses() -> None:
         client.close()
 
     assert result.timing == ScheduleTimingDefinition(type="once")
+    assert result.request.method == "GET"
     assert result.request.max_attempts == 7
+    assert result.request.timeout_seconds == 50
 
 
 def test_schedule_timing_rejects_invalid_values() -> None:
@@ -345,7 +440,9 @@ def test_retries_snapshot_nested_caller_input(asynchronous, operation):
         "timing": {"type": "cron", "expression": "0 * * * *", "timezone": "UTC"},
         "status": "active",
         "url": "https://receiver.example/hook",
+        "method": "POST",
         "max_attempts": 1,
+        "timeout_seconds": 50,
         "next_run_at": None,
         "last_run_at": None,
         "last_run_outcome": None,

@@ -81,7 +81,9 @@ const schedule = await stormedo.createSchedule({
   name: "sync-inventory",
   timing: cronTiming("0 */6 * * *", "Asia/Kolkata"),
   url: "https://example.com/inventory/sync",
+  method: "PUT",
   body: { fullSync: true },
+  timeout: { minutes: 2 },
   maxAttempts: 4,
 });
 
@@ -102,6 +104,13 @@ await stormedo.deleteSchedule(schedule.id);
 `intervalTiming` accepts `days`, `hours`, and `minutes`; the combined duration
 must be a whole number of minutes from one minute through 30 days. Pass a future
 `Date` as `startsAt` to choose the first run time.
+
+Schedule `method` and `timeout` follow the same rules as `send`. `method`
+defaults to `POST`. `timeout` is the per-attempt timeout as a duration object
+from 1 second through 5 minutes and defaults to 50 seconds. Schedule responses
+include `method` and `timeoutSeconds`. `updateSchedule` with `request` replaces
+the whole request definition, so an omitted `method` or `timeout` resets to its
+default.
 
 ## Configure delivery verification
 

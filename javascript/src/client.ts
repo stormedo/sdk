@@ -563,10 +563,13 @@ function scheduleRequestPayload(
 ): Record<string, unknown> {
 	validateScheduleUrl(request.url);
 	validateMaxAttempts(request.maxAttempts);
+	const timing = deliveryTimingPayload(request);
 	return {
 		url: request.url,
+		...(request.method === undefined ? {} : { method: request.method }),
 		...(request.body === undefined ? {} : { body: request.body }),
 		...(request.headers === undefined ? {} : { headers: request.headers }),
+		...(timing.timeout === undefined ? {} : { timeout: timing.timeout }),
 		...(request.maxAttempts === undefined
 			? {}
 			: { retry: { max_attempts: request.maxAttempts } }),
@@ -1050,7 +1053,9 @@ function mapScheduleSummary(value: unknown): ScheduleSummary {
 	return {
 		...scheduleFields(schedule),
 		url: string(schedule.url),
+		method: string(schedule.method),
 		maxAttempts: integer(schedule.max_attempts),
+		timeoutSeconds: integer(schedule.timeout_seconds),
 	};
 }
 function mapSchedules(value: unknown): readonly ScheduleSummary[] {
@@ -1064,9 +1069,11 @@ function mapScheduleDetail(value: unknown): ScheduleDetail {
 		...scheduleFields(schedule),
 		request: {
 			url: string(request.url),
+			method: string(request.method),
 			body: request.body as ScheduleDetail["request"]["body"],
 			headers: strings(request.headers),
 			maxAttempts: integer(request.max_attempts),
+			timeoutSeconds: integer(request.timeout_seconds),
 		},
 	};
 }
