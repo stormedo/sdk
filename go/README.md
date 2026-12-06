@@ -1,0 +1,146 @@
+# Stormedo Go SDK
+
+Official Go client for [Stormedo](https://stormedo.com): send HTTP requests now,
+later or on a schedule, with durable retries.
+
+```bash
+go get github.com/stormedo/sdk/go
+```
+
+Requires Go 1.26 or newer and has no dependencies outside the standard library.
+The import path ends in `go`, so import the package with an explicit name:
+
+```go
+import stormedo "github.com/stormedo/sdk/go"
+```
+
+## Send a request
+
+```go
+client, err := stormedo.New(os.Getenv("STORMEDO_TOKEN"))
+if err != nil {
+	return err
+}
+
+request, err := client.Send(ctx, "https://example.com/webhook", stormedo.SendOptions{
+	Body:        map[string]any{"event": "created"},
+	Delay:       5 * time.Minute,
+	MaxAttempts: 5,
+	MaxWait:     6 * time.Hour,
+})
+if err != nil {
+	return err
+}
+fmt.Println(request.ID, request.Status)
+```
+
+Create one client and reuse it; it is safe for concurrent use. Options use
+their zero value for "not set":
+
+| Option | Range |
+| --- | --- |
+| `Delay` | 1 second to 30 days, whole seconds. Not with `DeliverAt` |
+| `DeliverAt` | within 30 days of now |
+| `Timeout` | 1 second to 5 minutes, whole seconds |
+| `MaxAttempts` | 1 to 20 total attempts, including the first |
+| `MaxWait` | 1 hour to 1 day between retries, whole seconds |
+
+`Body` is encoded as JSON once. Use `json.RawMessage("null")` to send a JSON
+`null`; a nil `Body` sends no body.
+
+To forward exact bytes, such as a form body or a signed payload, use `SendRaw`.
+Its `Headers` go to the destination with an `X-Forward-` prefix, so a
+destination `Authorization` header never replaces the Stormedo token:
+
+```go
+request, err := client.SendRaw(ctx, "https://example.com/events", []byte("event=created"), stormedo.SendRawOptions{
+	ContentType: "application/x-www-form-urlencoded",
+	Headers:     map[string]string{"Authorization": "Bearer destination-token"},
+})
+```
+
+`SendBatch` submits 1 to 100 requests in one call. Per item idempotency keys
+must be unique within the batch.
+
+```go
+requests, err := client.SendBatch(ctx, []stormedo.BatchRequest{
+	{URL: "https://example.com/orders", Body: order, IdempotencyKey: "order-" + order.ID},
+	{URL: "https://example.com/audit", DeliverAt: time.Now().Add(time.Hour)},
+}, stormedo.SendBatchOptions{})
+```
+
+## History, cancel and replay
+
+```go
+page, err := client.ListRequests(ctx, stormedo.ListRequestsOptions{
+	Status: stormedo.RequestStatusFailed,
+	From:   time.Now().Add(-24 * time.Hour),
+	Limit:  50,
+})
+// Pass *page.NextCursor as Cursor to read the next page.
+
+detail, err := client.GetRequest(ctx, "req_123")
+attempts, err := client.ListRequestAttempts(ctx, "req_123")
+cancellation, err := client.CancelRequest(ctx, "req_123")
+replay, err := client.ReplayRequest(ctx, "req_123", stormedo.ReplayRequestOptions{})
+```
+
+`ReplayFailedRequests` replays up to 100 failed requests that match the list
+filters except `Status`. `ReplayAllFailedRequests` follows the cursor until
+nothing remains and returns one combined result. If the plan limit stops the
+pass after the first call, it returns the progress so far with
+`StoppedByPlanLimit` set instead of an error.
+
+```go
+result, err := client.ReplayAllFailedRequests(ctx, stormedo.ReplayFailedRequestsOptions{
+	Search: "billing.example.com",
+})
+fmt.Println(len(result.Replayed), len(result.Skipped), result.StoppedByPlanLimit)
+```
+
+Enum-like response fields such as `Status`, `Method` and retry reasons accept
+any string, so a value added to the API later does not need an SDK release.
+Keep a `default` branch when switching on them.
+
+## Errors
+
+Invalid arguments fail before any request with an error wrapping
+`stormedo.ErrInvalidInput`. Every other failure is a `*stormedo.Error`:
+
+```go
+var apiErr *stormedo.Error
+if errors.As(err, &apiErr) {
+	log.Println(apiErr.Code, apiErr.Status, apiErr.RequestID, apiErr.Message)
+}
+```
+
+| Code | Meaning |
+| --- | --- |
+| an API code such as `validation_error` | the API rejected the call; `Details` holds the raw JSON details |
+| `http_error` | the API failed without an error code |
+| `invalid_response` | the response was not the expected JSON shape |
+| `network_error` | no complete response, after one automatic retry |
+| `request_aborted` | the context was cancelled or timed out; `errors.Is(err, context.DeadlineExceeded)` works |
+
+A transport failure, including one while reading the response, is retried once
+with the same body and idempotency key. HTTP error responses and cancelled
+contexts are never retried. Submissions get a random idempotency key unless
+you set `IdempotencyKey`. These keys make a retried submission safe; they do
+not replace idempotency in your own business logic.
+
+## Configuration
+
+```go
+client, err := stormedo.New(token,
+	stormedo.WithBaseURL("http://localhost:8080"),
+	stormedo.WithHTTPClient(&http.Client{Timeout: 10 * time.Second}),
+)
+```
+
+The HTTP client is copied, not modified, and the copy never follows redirects.
+Without `WithHTTPClient` the SDK uses a 30 second timeout. Use the context for
+per call deadlines.
+
+## License
+
+[MIT](LICENSE)
