@@ -1,6 +1,6 @@
 [project]
 name = "stormedo"
-version = "0.3.0"
+version = "0.4.0"
 description = "Send durable HTTP requests and verify Stormedo deliveries"
 readme = "README.md"
 license = "MIT"
