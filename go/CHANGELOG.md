@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-rc.1
 
 - Add the Go module `github.com/stormedo/sdk/go` (package `stormedo`) with no dependencies outside the standard library. Requires Go 1.26 or newer.
 - Add `New` with `WithBaseURL` and `WithHTTPClient`. The client never follows redirects and uses a 30 second timeout unless an HTTP client is supplied.

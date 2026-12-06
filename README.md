@@ -2,9 +2,10 @@
 
 [![npm](https://img.shields.io/npm/v/@stormedo/sdk?label=npm)](https://www.npmjs.com/package/@stormedo/sdk)
 [![PyPI](https://img.shields.io/pypi/v/stormedo?label=PyPI)](https://pypi.org/project/stormedo/)
+[![Go Reference](https://pkg.go.dev/badge/github.com/stormedo/sdk/go.svg)](https://pkg.go.dev/github.com/stormedo/sdk/go)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Official JavaScript, TypeScript and Python SDKs for [Stormedo](https://stormedo.com).
+Official JavaScript, TypeScript, Python and Go SDKs for [Stormedo](https://stormedo.com).
 
 Stormedo sends HTTP requests for your app: now, after a delay, or on a
 schedule. It retries failed deliveries with backoff and signs every delivery
@@ -15,6 +16,7 @@ count as extra requests.
 | --- | --- | --- | --- |
 | JavaScript and TypeScript | [`@stormedo/sdk`](https://www.npmjs.com/package/@stormedo/sdk) | Node.js 22+ | [JavaScript SDK](https://stormedo.com/docs/sdks/javascript/) |
 | Python | [`stormedo`](https://pypi.org/project/stormedo/) | Python 3.10+ | [Python SDK](https://stormedo.com/docs/sdks/python/) |
+| Go | [`github.com/stormedo/sdk/go`](https://pkg.go.dev/github.com/stormedo/sdk/go) | Go 1.26+ | [Go SDK README](go/README.md) |
 
 ## Install
 
@@ -24,6 +26,10 @@ npm install @stormedo/sdk
 
 ```bash
 pip install stormedo
+```
+
+```bash
+go get github.com/stormedo/sdk/go
 ```
 
 ## Send a request
@@ -58,19 +64,36 @@ request = stormedo.send(
 )
 ```
 
+```go
+import stormedo "github.com/stormedo/sdk/go"
+
+client, err := stormedo.New(os.Getenv("STORMEDO_TOKEN"))
+if err != nil {
+	return err
+}
+request, err := client.Send(ctx, "https://example.com/webhook", stormedo.SendOptions{
+	Body:        map[string]any{"message": "hello from Stormedo"},
+	Delay:       5 * time.Minute,
+	MaxAttempts: 5,
+})
+```
+
 The SDKs also cover batches, recurring schedules (cron or fixed interval),
 request history, cancel and replay. See the package READMEs:
-[JavaScript](javascript/README.md) and [Python](python/README.md).
+[JavaScript](javascript/README.md), [Python](python/README.md) and
+[Go](go/README.md).
 
 ## Verify deliveries
 
-Every delivery carries a `Stormedo-Signature` header. Both SDKs verify it
+Every delivery carries a `Stormedo-Signature` header. Every SDK verifies it
 against your project's public keys, so there is no shared secret to store:
 
-- `verifyDelivery` (`verify_delivery` in Python) checks the signature, the
-  request context and the exact raw body.
-- `authenticateDelivery` (`authenticate_delivery`) checks the signature and
-  request context when your framework cannot give you the raw body.
+- `verifyDelivery` (`verify_delivery` in Python, `VerifyDelivery` in Go)
+  checks the signature, the request context and the exact raw body. In a Go
+  `net/http` handler, `VerifyRequest` reads the headers and body for you.
+- `authenticateDelivery` (`authenticate_delivery`, `AuthenticateDelivery`)
+  checks the signature and request context when your framework cannot give
+  you the raw body.
 
 Receivers should still store the request ID with their side effect, because
 delivery is at least once. See
@@ -82,7 +105,8 @@ delivery is at least once. See
 | --- | --- |
 | [`javascript/`](javascript/) | JavaScript and TypeScript package |
 | [`python/`](python/) | Python package |
-| [`fixtures/`](fixtures/) | Signing test vectors shared by both languages |
+| [`go/`](go/) | Go module |
+| [`fixtures/`](fixtures/) | Signing test vectors shared by all three languages |
 | [`docs/`](docs/) | Architecture, development and release guides |
 
 ## Support and security

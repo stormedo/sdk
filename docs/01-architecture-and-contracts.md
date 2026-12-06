@@ -27,10 +27,17 @@ stormedo = Stormedo(token)
 verifier = DeliveryVerifier(project_id)
 ```
 
-Endpoint and issuer overrides are optional constructor arguments for local or
-self-hosted deployments. They must not make the production path harder to use.
+```go
+client, err := stormedo.New(token)
+verifier, err := stormedo.NewDeliveryVerifier(projectID)
+```
+
+Endpoint and issuer overrides are optional constructor arguments (functional
+options in Go) for local or self-hosted deployments. They must not make the production path harder to use.
 Python provides separate synchronous and asynchronous clients and verifiers so
-applications do not need to bridge execution models themselves.
+applications do not need to bridge execution models themselves. Go has one
+client and one verifier; every network call takes a `context.Context`, and
+construction returns an error instead of panicking.
 
 ## Sender contract
 
@@ -48,14 +55,16 @@ mapping, and stable SDK errors. Destination authorization headers remain part
 of the forwarded request and must never replace the Stormedo project token.
 
 Validate the response fields used by public models. Malformed remote data
-raises `StormedoError` with `invalid_response`, the HTTP status, and the API
-request ID. Ignore unknown additive fields. Enum-like response fields, such as
+raises `StormedoError` (`*stormedo.Error` in Go) with `invalid_response`, the
+HTTP status, and the API request ID. Ignore unknown additive fields. Enum-like response fields, such as
 statuses, methods, retry reasons, and delay sources, accept any string so a new
 API value does not require an SDK release. Their types list the known values
 for editor completion, and callers must handle unknown values. A wrong JSON
 type still raises `invalid_response`. An unknown schedule timing `type` maps
 to `{ type: "unknown", rawType }` in JavaScript and keeps the raw `type` with
-empty cron and interval fields in Python. Serialize submission bodies once
+empty cron and interval fields in Python and Go. Go parses response
+timestamps into `time.Time` and treats one that is not RFC 3339 as
+`invalid_response`; JavaScript and Python return them as strings. Serialize submission bodies once
 before retrying so the original body and idempotency key stay together.
 
 `maxAttempts` and `max_attempts` count total delivery attempts, including the
@@ -69,8 +78,12 @@ values, then serialize seconds and RFC 3339 timestamps for the API.
 
 Single and batch sends use the same native timing inputs. JavaScript accepts
 duration objects and `Date`; Python accepts `timedelta` and timezone-aware
-`datetime`. Python batch items are typed `BatchRequest` values rather than raw
-dictionaries.
+`datetime`; Go accepts `time.Duration` and `time.Time`, where the zero value
+means unset. Python and Go batch items are typed `BatchRequest` values rather
+than raw dictionaries. Go splits JSON and raw sends into `Send` and `SendRaw`,
+and reports invalid arguments before any request with an error wrapping
+`ErrInvalidInput`, where JavaScript throws `TypeError` or `RangeError` and
+Python raises `TypeError` or `ValueError`.
 
 Automatic idempotency keys and a bounded retry may make request submission safe
 against a transient network failure. They do not replace application-level
@@ -142,7 +155,10 @@ for loopback development.
 
 JavaScript's five-second deadline includes reading the JWKS body. Python uses
 a five-second HTTPX inactivity timeout per transport operation, so a download
-that keeps making progress can take longer than five seconds overall.
+that keeps making progress can take longer than five seconds overall. Go, like
+JavaScript, bounds the whole fetch including the body to five seconds. Its
+shared fetch runs detached from the caller that started it, so a cancelled
+caller does not fail the others waiting on the same refresh.
 
 ## Cross-language consistency
 
@@ -154,4 +170,8 @@ idiomatic for the language.
 Framework-specific support stays thin. It should extract headers, preserve raw
 body bytes, determine a trusted expected URL, call the core verifier, and map
 errors into the framework response. Cryptography, JWKS caching, and claim
-validation remain in the language SDK core.
+validation remain in the language SDK core. The Go module includes one such
+helper for `net/http`, `VerifyRequest`, because `net/http` is part of the
+standard library. It takes the expected URL and method from the caller, reads
+exactly one value of each Stormedo header, caps the body at 256 KiB, and
+leaves the body readable for the handler.

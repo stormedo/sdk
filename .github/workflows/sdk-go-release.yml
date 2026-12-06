@@ -1,0 +1,52 @@
+name: Release Go SDK
+
+# Pushing a go/v* tag is the publish: the Go module proxy serves the tagged
+# source to anyone who asks, and the checksum database records the first copy
+# it sees. This workflow cannot stop or undo that. It confirms the tag matches
+# a reviewed version on main, reruns SDK CI, and warms and checks the proxy.
+
+on:
+  push:
+    tags: ["go/v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-go-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Require a matching version on main
+        id: version
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          version="$(sed -n 's/^const Version = "\(.*\)"$/\1/p' go/version.go)"
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::go/version.go must declare a stable version or an alpha, beta, or rc prerelease, found '$version'."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_NAME" != "go/v$version" ]; then
+            echo "::error::Release tag $GITHUB_REF_NAME does not match Version $version in go/version.go."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/sdk-ci.yml
+
+  verify:
+    needs: [version, checks]
+    uses: ./.github/workflows/sdk-go-verify.yml
+    with:
+      version: ${{ needs.version.outputs.version }}

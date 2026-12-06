@@ -20,8 +20,8 @@ Read them in this order:
   - Supported runtimes, dependency management, focused verification, and
     package builds.
 - `03-releasing.md`
-  - Version tags, distribution checks, publishing workflows, and registry
-    setup still needed before enabling uploads.
+  - Version tags, distribution checks, publishing workflows, registry setup
+    still needed before enabling uploads, and Go module releases.
 
 The backend API and delivery-signing protocol remain defined in the Stormedo
 backend. Keep these SDK documents focused on how language packages

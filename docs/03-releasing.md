@@ -4,9 +4,11 @@ The SDKs use MIT licensing and independent versions. Their source and release
 workflows live in <https://github.com/stormedo/sdk>. Run commands in this
 guide from the repository root.
 SDK CI builds and checks installed distributions. Separate tag-triggered
-workflows publish the tested artifacts through registry trusted publishing.
-Upload jobs stay disabled until the corresponding repository variable is set
-after registry setup.
+workflows publish the tested JavaScript and Python artifacts through registry
+trusted publishing. Upload jobs stay disabled until the corresponding
+repository variable is set after registry setup. The Go module has no upload:
+pushing its tag publishes it, so read [Go releases](#go-releases) before
+tagging one.
 
 ## Repository
 
@@ -32,7 +34,7 @@ For each release:
 1. Update the affected package version and move its changelog entries into a
    versioned section. For Python, run `uv lock` after changing the version.
 2. Merge the change after SDK CI passes. Keep the backend-generated signing
-   fixtures passing in both languages when the delivery protocol changes.
+   fixtures passing in every language when the delivery protocol changes.
 3. Run `bun run verify-package` in `javascript` or
    `uv run --locked python scripts/verify_package.py` in `python`.
    These commands build and test the actual distributions outside the source
@@ -42,7 +44,8 @@ For each release:
    using a controlled project and receiver. Local fixtures do not replace
    this service integration check.
 5. Create and push only the intended annotated tag on the reviewed SDK `main`
-   commit: `sdk-js-v<version>` or `sdk-python-v<version>`. Release workflows
+   commit: `sdk-js-v<version>` or `sdk-python-v<version>`. Go releases use
+   `go/v<version>` and follow [Go releases](#go-releases) instead. Release workflows
    check the tag against package metadata and require the commit to be on
    `main`. They rerun SDK CI, verify downloaded artifact checksums, and
    publish only the exact verified distribution for the selected version.
@@ -152,3 +155,59 @@ the same version again.
 Never reuse a published version. For a bad release, publish a corrected
 version, document the impact, and deprecate or yank the affected version when
 appropriate.
+
+## Go releases
+
+The Go module has no registry account, upload or publish switch. A version
+exists as soon as its tag is on GitHub: the first request through
+`proxy.golang.org` caches the tagged `go/` directory, and `sum.golang.org`
+records its hash permanently. Anyone can make that request, so treat the tag
+push itself as the publish.
+
+Go tags are `go/v<version>`, such as `go/v0.1.0-rc.1` or `go/v0.1.0`. The
+`go/` prefix is required by the go command for a module in a subdirectory, so
+they do not follow the `sdk-<lang>-v*` pattern. The tag ruleset protects
+`refs/tags/go/v*` against deletion and moves.
+
+Release a Go version:
+
+1. Set `Version` in `go/version.go` to the exact version, prerelease suffix
+   included, and rename the `Unreleased` heading in `go/CHANGELOG.md` to it.
+   Merge after SDK CI passes. Everything must already pass on `main`: the
+   workflow below cannot stop a published version.
+2. For the first release, verify one real signed delivery through the Go SDK
+   with a controlled project and receiver, as for the other languages.
+3. Create and push one annotated tag on the reviewed `main` commit:
+   `git tag -a go/v<version> -m "Go SDK <version>"`.
+4. The `Release Go SDK` workflow (`sdk-go-release.yml`) then checks that the
+   tagged commit is on `main` and that the tag equals `go/v` plus `Version`,
+   reruns SDK CI, and runs `Verify Go SDK release`. That job requests the
+   version through `proxy.golang.org` until it is served, with checksums
+   checked against `sum.golang.org`, then builds a fresh consumer module that
+   imports `stormedo "github.com/stormedo/sdk/go"` at that version, passes
+   `go vet`, and prints the expected `stormedo.Version`.
+5. pkg.go.dev lists the version after the proxy has fetched it; it can take a
+   few minutes to appear.
+
+Prerelease versions such as `0.1.0-rc.1` are never chosen by `@latest` while
+a stable version exists. After the release candidate is approved, set
+`Version` to `0.1.0` in its own commit and repeat the steps.
+
+Recovery is different from npm and PyPI:
+
+- Never move, delete or re-push a `go/` tag, even if the release workflow
+  fails. The checksum database keeps the first copy it saw, so a changed tag
+  breaks every user with a checksum mismatch.
+- If only verification failed, for example because the proxy was slow, rerun
+  `Verify Go SDK release` with the version:
+
+  ```bash
+  gh workflow run sdk-go-verify.yml --repo stormedo/sdk --ref main -f version=VERSION
+  ```
+
+- If the release itself is bad, publish a new patch version whose `go/go.mod`
+  adds a `retract` directive for the bad version with a short reason, such as
+  `retract v0.1.1 // Sends an empty body for raw sends.` The go command then
+  skips the retracted version and warns users who already depend on it.
+- From `v2` onward the module path must end in `/v2`. That only matters after
+  a `v1` release and a breaking change.

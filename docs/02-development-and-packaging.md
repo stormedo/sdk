@@ -53,7 +53,33 @@ package `__init__.py`, and `py.typed` marks the installed package as typed.
 Run `uv run --locked python scripts/verify_package.py` to build the source
 distribution and wheel, inspect the wheel's license and typing metadata, and
 run the tests against an isolated wheel installation. Verified distributions
-are copied to `dist/`. Both packages use the MIT license.
+are copied to `dist/`. All three packages use the MIT license.
+
+## Go
+
+The Go module lives under `go/`, supports Go 1.26 and newer, and is published
+as `github.com/stormedo/sdk/go` by `go/v*` tags. Its package name is
+`stormedo`; since the import path ends in `go`, which is a keyword, examples
+always import it as `stormedo "github.com/stormedo/sdk/go"`.
+
+The module uses only the standard library, in code and in tests, so `go.mod`
+has no `require` block. Do not add a dependency or a `tool` directive; lint and
+vulnerability tools run with `go run tool@version` instead. Run the checks from
+`go/`:
+
+```bash
+test -z "$(gofmt -l .)"
+go mod tidy -diff
+go vet ./...
+go test -race -count=1 ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+```
+
+There is no build artifact. The module proxy serves the `go/` directory of the
+tagged commit as the module zip, so the `LICENSE`, `README.md` and
+`CHANGELOG.md` inside `go/` are what users and pkg.go.dev see. The zip does not
+contain `../fixtures`; the fixture test skips when the file is missing.
 
 ## Change rules
 
@@ -79,17 +105,20 @@ contents agree. Build the package using its declared package manager and
 inspect the resulting archive before upload.
 
 The SDK CI workflow runs the distribution checks on Node 22, 24, and 26, and
-Python 3.10 through 3.14. Every SDK pull request and push to `main` checks both
-languages. Backend signing changes need a fixture update in this repository
+Python 3.10 through 3.14, and the Go checks on Go 1.26 and 1.27, with
+staticcheck and govulncheck on the newest Go only. Every SDK pull request and
+push to `main` checks all three languages. Backend signing changes need a fixture update in this repository
 and a passing SDK CI run before release. CI uploads verified artifacts
-from Node 24 and Python 3.14. It does not upload packages to npm or PyPI.
+from Node 24 and Python 3.14. It does not upload packages to npm or PyPI, and nothing in CI publishes the Go
+module; only a `go/v*` tag does.
 Separate release workflows consume the same checks and upload the verified
 archives when publishing is enabled. See `03-releasing.md` for setup.
 
 ## Shared protocol fixtures
 
-Both test suites read `fixtures/delivery-signature-fixtures.json` from this
+All three test suites read `fixtures/delivery-signature-fixtures.json` from this
 repository. The application backend generates the canonical public fixture.
 When the signing contract changes, copy the regenerated fixture into this
-repository without editing its contents, run both distribution checks, and
+repository without editing its contents, run the JavaScript and Python
+distribution checks and the Go tests, and
 commit the fixture update with the SDK changes. See `fixtures/README.md`.
