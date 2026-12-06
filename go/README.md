@@ -1,7 +1,8 @@
 # Stormedo Go SDK
 
-Official Go client for [Stormedo](https://stormedo.com): send HTTP requests now,
-later or on a schedule, with durable retries.
+Official Go SDK for [Stormedo](https://stormedo.com): send HTTP requests now,
+later or on a schedule, with durable retries, and verify the signed deliveries
+you receive.
 
 ```bash
 go get github.com/stormedo/sdk/go
@@ -140,6 +141,74 @@ err = client.DeleteSchedule(ctx, "sch_123")
 request definition. A timing type this SDK version does not know keeps its
 `Type` with the other timing fields empty. `UpdateSchedule` and
 `DeleteSchedule` are not retried after a network failure.
+
+## Verify signed deliveries
+
+Every delivery carries a `Stormedo-Signature` token and a `Stormedo-Request-Id`
+header. The verifier checks them locally with the project's public signing
+keys, which it fetches and caches automatically. Verifiers with the same key
+URL share one cache in the process.
+
+`VerifyRequest` does the work for a `net/http` handler: it reads both headers,
+reads the body (at most 256 KiB), verifies the signature, context and body
+digest, and leaves `r.Body` readable again.
+
+```go
+verifier, err := stormedo.NewDeliveryVerifier(os.Getenv("STORMEDO_PROJECT_ID"))
+if err != nil {
+	log.Fatal(err)
+}
+
+// The public URL and method Stormedo delivers to, from your configuration.
+const hookURL = "https://example.com/webhooks/stormedo"
+
+http.HandleFunc("POST /webhooks/stormedo", func(w http.ResponseWriter, r *http.Request) {
+	delivery, body, err := verifier.VerifyRequest(r, hookURL, http.MethodPost)
+	if errors.Is(err, stormedo.ErrDeliveryBodyTooLarge) {
+		http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	var verr *stormedo.DeliveryVerificationError
+	if errors.As(err, &verr) {
+		http.Error(w, string(verr.Code), http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		http.Error(w, "could not read the delivery", http.StatusBadRequest)
+		return
+	}
+	// Store delivery.RequestID in the same transaction as your side effect
+	// to ignore a retried delivery.
+	handleEvent(r.Context(), delivery.RequestID, body)
+	w.WriteHeader(http.StatusNoContent)
+})
+```
+
+Take the expected URL and method from trusted configuration, never from
+`r.Host`, `r.URL` or forwarding headers. A header that is absent or empty fails
+with `missing_header`; one that is repeated or holds a comma fails with
+`duplicated_header`.
+
+Outside `net/http`, call the verifier directly with the header values and the
+exact body bytes, read before any JSON or form parsing:
+
+```go
+delivery, err := verifier.VerifyDelivery(ctx, stormedo.VerifyDeliveryInput{
+	Signature:   signature,
+	RequestID:   requestID,
+	ExpectedURL: hookURL,
+	Method:      "POST",
+	RawBody:     body,
+})
+```
+
+`AuthenticateDelivery` checks the signature and context without the body, and
+reports `PayloadIntegrity` as `unchecked`. Failures are a
+`*stormedo.DeliveryVerificationError` whose `Code` is one of the stable codes,
+such as `invalid_signature`, `token_expired`, `audience_mismatch`,
+`body_mismatch` or `jwks_unavailable`. For a self-hosted deployment, pass
+`stormedo.WithIssuer` and, if needed, `stormedo.WithJWKSURL`; the key URL must
+use HTTPS except on loopback.
 
 ## Errors
 

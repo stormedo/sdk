@@ -1,5 +1,6 @@
-// Package stormedo is the official Go client for Stormedo, which sends HTTP
-// requests now, later, or on a schedule, with durable retries.
+// Package stormedo is the official Go SDK for Stormedo, which sends HTTP
+// requests now, later, or on a schedule, with durable retries. It also
+// verifies the signed deliveries Stormedo sends; see [DeliveryVerifier].
 //
 // Import it with an explicit name, since the module path ends in "go":
 //
