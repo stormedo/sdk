@@ -248,6 +248,14 @@ func TestRejectsMalformedResponsesWithContext(t *testing.T) {
 			_, err := c.SendBatch(ctx, []stormedo.BatchRequest{{URL: "https://receiver.example/hook"}}, stormedo.SendBatchOptions{})
 			return err
 		}},
+		{"null metadata value", strings.Replace(detailJSON, `"metadata":{}`, `"metadata":{"tenant":null}`, 1), func(c *stormedo.Client) error {
+			_, err := c.GetRequest(ctx, "req_test")
+			return err
+		}},
+		{"replay page with more but no cursor", replayPage([]string{"req_1"}, true, ""), func(c *stormedo.Client) error {
+			_, err := c.ReplayAllFailedRequests(ctx, stormedo.ReplayFailedRequestsOptions{})
+			return err
+		}},
 		{"boolean status", `{"id":"req_test","status":true}`, func(c *stormedo.Client) error {
 			_, err := c.CancelRequest(ctx, "req_test")
 			return err
@@ -416,6 +424,11 @@ func TestRejectsInvalidInputBeforeAnyRequest(t *testing.T) {
 			{URL: "https://example.com/second", IdempotencyKey: "duplicate"},
 		}),
 	}
+	cases["forwarded header name with a space"] = raw(stormedo.SendRawOptions{Headers: map[string]string{"Bad Header": "x"}})
+	cases["forwarded header value with a newline"] = raw(stormedo.SendRawOptions{Headers: map[string]string{"X-Trace": "a\r\nInjected: 1"}})
+	cases["content type with NUL"] = raw(stormedo.SendRawOptions{ContentType: "text/plain\x00"})
+	cases["idempotency key with a newline"] = send(stormedo.SendOptions{IdempotencyKey: "key\n"})
+	_, cases["replay key with a newline"] = client.ReplayRequest(ctx, "req_test", stormedo.ReplayRequestOptions{IdempotencyKey: "key\r"})
 	_, cases["replay limit 101"] = client.ReplayFailedRequests(ctx, stormedo.ReplayFailedRequestsOptions{Limit: 101})
 	_, cases["empty request ID"] = client.GetRequest(ctx, "")
 	for name, err := range cases {
@@ -453,7 +466,8 @@ func TestNewValidatesConfiguration(t *testing.T) {
 		"fragment": func() (*stormedo.Client, error) {
 			return stormedo.New("t", stormedo.WithBaseURL("https://api.example#x"))
 		},
-		"nil HTTP client": func() (*stormedo.Client, error) { return stormedo.New("t", stormedo.WithHTTPClient(nil)) },
+		"token with a newline": func() (*stormedo.Client, error) { return stormedo.New("tok\nen") },
+		"nil HTTP client":      func() (*stormedo.Client, error) { return stormedo.New("t", stormedo.WithHTTPClient(nil)) },
 	}
 	for name, create := range cases {
 		if _, err := create(); !errors.Is(err, stormedo.ErrInvalidInput) {
@@ -543,5 +557,27 @@ func TestReplayAllKeepsProgressWhenALaterCallHitsThePlanLimit(t *testing.T) {
 	_, err = client.ReplayAllFailedRequests(context.Background(), stormedo.ReplayFailedRequestsOptions{})
 	if asError(t, err).Code != "plan_limit_exceeded" {
 		t.Fatalf("first call plan limit: got %v", err)
+	}
+}
+
+func TestOmitsTypedNilBodies(t *testing.T) {
+	client, s := newServer(t, respond(http.StatusAccepted, envelope(enqueuedJSON)))
+	var nilMap map[string]any
+	var nilPointer *struct{ Event string }
+	for _, body := range []any{nilMap, nilPointer, []int(nil)} {
+		if _, err := client.Send(context.Background(), "https://example.com/hook", stormedo.SendOptions{Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.Send(context.Background(), "https://example.com/hook", stormedo.SendOptions{Body: json.RawMessage("null")}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if got := s.call(i).body; got != `{"url":"https://example.com/hook"}` {
+			t.Fatalf("typed nil %d sent %s", i, got)
+		}
+	}
+	if got := s.call(3).body; got != `{"url":"https://example.com/hook","body":null}` {
+		t.Fatalf("explicit null sent %s", got)
 	}
 }

@@ -239,7 +239,7 @@ func buildScheduleRequest(request ScheduleRequest) (*scheduleRequestFields, erro
 		Headers: request.Headers,
 		Timeout: timing.timeout,
 	}
-	if request.Body != nil {
+	if !isNilBody(request.Body) {
 		if fields.Body, err = json.Marshal(request.Body); err != nil {
 			return nil, invalidInput("Body must be JSON serializable: %v", err)
 		}

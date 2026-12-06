@@ -638,3 +638,44 @@ func TestVerifyRequestReadsHeadersAndBodySafely(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestACancelledCallerDoesNotFailASharedKeyFetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		key := newSigningKey(t, "key_active")
+		release := make(chan struct{})
+		server := newKeyServer(t, nil)
+		server.respond = func(n int, w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			serveKeys(func(int) []map[string]string { return []map[string]string{key.jwk} })(n, w, r)
+		}
+		verifier := newVerifier(t, server)
+		signature := token(key, nil, nil, nil)
+
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := verifier.AuthenticateDelivery(cancelled, input(signature))
+		wantCode(t, err, CodeJWKSUnavailable)
+		if !errors.Is(err, context.Canceled) || server.count() != 0 {
+			t.Fatalf("a cancelled caller started a fetch: %v, %d requests", err, server.count())
+		}
+
+		starter, cancelStarter := context.WithCancel(context.Background())
+		var starterErr, waiterErr error
+		var wg sync.WaitGroup
+		wg.Go(func() { _, starterErr = verifier.AuthenticateDelivery(starter, input(signature)) })
+		synctest.Wait()
+		wg.Go(func() { _, waiterErr = verifier.AuthenticateDelivery(context.Background(), input(signature)) })
+		synctest.Wait()
+		cancelStarter()
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+		wantCode(t, starterErr, CodeJWKSUnavailable)
+		if waiterErr != nil || server.count() != 1 {
+			t.Fatalf("waiter got %v after %d requests", waiterErr, server.count())
+		}
+	})
+}

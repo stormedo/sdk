@@ -63,6 +63,9 @@ func New(token string, opts ...Option) (*Client, error) {
 	if token != strings.TrimSpace(token) {
 		return nil, invalidInput("token must not contain surrounding whitespace")
 	}
+	if !validHeaderValue(token) {
+		return nil, invalidInput("token must not contain control characters")
+	}
 	options := clientOptions{
 		baseURL:    defaultBaseURL,
 		httpClient: &http.Client{Timeout: defaultTimeout},
@@ -122,6 +125,16 @@ func (c *Client) execute(ctx context.Context, req apiRequest) (apiResponse, erro
 	if len(req.query) > 0 {
 		endpoint += "?" + req.query.Encode()
 	}
+	for name, values := range req.header {
+		if !validHeaderName(name) {
+			return apiResponse{}, invalidInput("header name %q is not a valid HTTP token", name)
+		}
+		for _, value := range values {
+			if !validHeaderValue(value) {
+				return apiResponse{}, invalidInput("header %s must not contain control characters", name)
+			}
+		}
+	}
 	attempts := 1
 	if req.retry {
 		attempts = 2
@@ -171,6 +184,29 @@ func (c *Client) attempt(ctx context.Context, endpoint string, req apiRequest) (
 		return apiResponse{}, err
 	}
 	return apiResponse{status: response.StatusCode, header: response.Header, body: data}, nil
+}
+
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, b := range []byte(name) {
+		if b <= ' ' || b >= 0x7f || strings.IndexByte(`"(),/:;<=>?@[\]{}`, b) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// validHeaderValue rejects the control characters, such as CR, LF and NUL,
+// that net/http refuses to send. Horizontal tab is allowed.
+func validHeaderValue(value string) bool {
+	for _, b := range []byte(value) {
+		if (b < ' ' && b != '\t') || b == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func abortedError(cause error) *Error {

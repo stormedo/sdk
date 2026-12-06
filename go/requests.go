@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"time"
 )
@@ -230,7 +231,7 @@ func buildDeliveryPayload(item BatchRequest) (deliveryPayload, error) {
 		Metadata:       item.Metadata,
 		IdempotencyKey: item.IdempotencyKey,
 	}
-	if item.Body != nil {
+	if !isNilBody(item.Body) {
 		if payload.Body, err = json.Marshal(item.Body); err != nil {
 			return deliveryPayload{}, invalidInput("Body must be JSON serializable: %v", err)
 		}
@@ -404,6 +405,12 @@ func (c *Client) ReplayRequest(ctx context.Context, requestID string, opts Repla
 // ReplayFailedRequests replays up to Limit failed requests that match the
 // filters in one call. Pass the result's NextCursor as Cursor to continue.
 func (c *Client) ReplayFailedRequests(ctx context.Context, opts ReplayFailedRequestsOptions) (*FailedRequestReplay, error) {
+	return c.replayFailedRequests(ctx, opts, false)
+}
+
+// replayFailedRequests with requireCursor rejects a page that has more
+// results but no cursor, which would otherwise restart the pass.
+func (c *Client) replayFailedRequests(ctx context.Context, opts ReplayFailedRequestsOptions, requireCursor bool) (*FailedRequestReplay, error) {
 	if opts.Limit != 0 && (opts.Limit < 1 || opts.Limit > maxReplayFailedLimit) {
 		return nil, invalidInput("Limit must be between 1 and %d", maxReplayFailedLimit)
 	}
@@ -420,7 +427,16 @@ func (c *Client) ReplayFailedRequests(ctx context.Context, opts ReplayFailedRequ
 	if err != nil {
 		return nil, err
 	}
-	return call(c, ctx, req, parseFailedRequestReplay)
+	if !requireCursor {
+		return call(c, ctx, req, parseFailedRequestReplay)
+	}
+	return call(c, ctx, req, func(r *reader, raw json.RawMessage) *FailedRequestReplay {
+		page := parseFailedRequestReplay(r, raw)
+		if page.HasMore && !page.StoppedByPlanLimit && (page.NextCursor == nil || *page.NextCursor == "") {
+			r.fail("data.next_cursor", "expected a cursor while has_more is true")
+		}
+		return page
+	})
 }
 
 // ReplayAllFailedRequests calls [Client.ReplayFailedRequests] and follows
@@ -432,7 +448,7 @@ func (c *Client) ReplayAllFailedRequests(ctx context.Context, opts ReplayFailedR
 	combined := &FailedRequestReplay{Replayed: []ReplayedRequest{}, Skipped: []SkippedReplay{}}
 	firstCall := true
 	for {
-		page, err := c.ReplayFailedRequests(ctx, opts)
+		page, err := c.replayFailedRequests(ctx, opts, true)
 		if err != nil {
 			var apiErr *Error
 			if !firstCall && errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests && apiErr.Code == codePlanLimitExceeded {
@@ -447,7 +463,7 @@ func (c *Client) ReplayAllFailedRequests(ctx context.Context, opts ReplayFailedR
 		firstCall = false
 		combined.Replayed = append(combined.Replayed, page.Replayed...)
 		combined.Skipped = append(combined.Skipped, page.Skipped...)
-		if page.StoppedByPlanLimit || !page.HasMore || page.NextCursor == nil {
+		if page.StoppedByPlanLimit || !page.HasMore {
 			combined.StoppedByPlanLimit = page.StoppedByPlanLimit
 			combined.HasMore = page.HasMore
 			combined.NextCursor = page.NextCursor
@@ -455,6 +471,20 @@ func (c *Client) ReplayAllFailedRequests(ctx context.Context, opts ReplayFailedR
 		}
 		opts.Cursor = *page.NextCursor
 	}
+}
+
+// isNilBody reports whether a body is nil, including a nil map, slice or
+// pointer stored in the interface, so only json.RawMessage("null") sends null.
+func isNilBody(body any) bool {
+	if body == nil {
+		return true
+	}
+	value := reflect.ValueOf(body)
+	switch value.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Pointer, reflect.Interface:
+		return value.IsNil()
+	}
+	return false
 }
 
 func queryValues(values map[string]string) url.Values {

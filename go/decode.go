@@ -109,7 +109,16 @@ func (o object) boolean(name string) bool {
 }
 
 func (o object) strings(name string) map[string]string {
-	return decodeValue[map[string]string](o, name, "expected an object of strings")
+	raw := decodeValue[map[string]json.RawMessage](o, name, "expected an object of strings")
+	values := make(map[string]string, len(raw))
+	for key, value := range raw {
+		text, ok := jsonString(value)
+		if !ok {
+			o.r.fail(o.key(name)+"."+key, "expected a string")
+		}
+		values[key] = text
+	}
+	return values
 }
 
 func (o object) time(name string) time.Time {

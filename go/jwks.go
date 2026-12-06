@@ -128,9 +128,10 @@ func (c *jwksCache) currentKeySet(ctx context.Context) (*keySet, error) {
 	return c.refresh(ctx, false, generation)
 }
 
-// refresh fetches the key set unless a newer one is already cached. Callers
-// that arrive while a fetch is running wait for its result instead of
-// starting another.
+// refresh fetches the key set unless a newer one is already cached. One
+// fetch runs at a time, detached from any caller's context and bounded by its
+// own deadline, so a cancelled caller does not fail the others. Every caller,
+// including the one that started the fetch, waits with its own context.
 func (c *jwksCache) refresh(ctx context.Context, force bool, previousGeneration uint64) (*keySet, error) {
 	c.mu.Lock()
 	if c.cached != nil {
@@ -143,24 +144,30 @@ func (c *jwksCache) refresh(ctx context.Context, force bool, previousGeneration 
 			return c.cached, nil
 		}
 	}
-	if running := c.refreshing; running != nil {
+	running := c.refreshing
+	if running == nil && ctx.Err() != nil {
 		c.mu.Unlock()
-		select {
-		case <-running.done:
-			return running.result, running.err
-		case <-ctx.Done():
-			return nil, &DeliveryVerificationError{Code: CodeJWKSUnavailable, cause: ctx.Err()}
-		}
+		return nil, &DeliveryVerificationError{Code: CodeJWKSUnavailable, cause: ctx.Err()}
 	}
-	running := &keyRefresh{done: make(chan struct{})}
-	c.refreshing = running
-	c.lastAttempt = time.Now()
-	cached := c.cached
+	if running == nil {
+		running = &keyRefresh{done: make(chan struct{})}
+		c.refreshing = running
+		c.lastAttempt = time.Now()
+		go c.runRefresh(context.WithoutCancel(ctx), running, c.cached)
+	}
 	c.mu.Unlock()
+	select {
+	case <-running.done:
+		return running.result, running.err
+	case <-ctx.Done():
+		return nil, &DeliveryVerificationError{Code: CodeJWKSUnavailable, cause: ctx.Err()}
+	}
+}
 
+func (c *jwksCache) runRefresh(ctx context.Context, running *keyRefresh, cached *keySet) {
 	result, err := c.fetch(ctx, cached)
-
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if err == nil {
 		c.generation++
 		result.generation = c.generation
@@ -169,8 +176,6 @@ func (c *jwksCache) refresh(ctx context.Context, force bool, previousGeneration 
 	running.result, running.err = result, err
 	c.refreshing = nil
 	close(running.done)
-	c.mu.Unlock()
-	return result, err
 }
 
 func (c *jwksCache) fetch(ctx context.Context, cached *keySet) (*keySet, error) {
