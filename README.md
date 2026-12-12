@@ -33,10 +33,15 @@ pip install stormedo
 go get github.com/stormedo/sdk/go
 ```
 
+For the Rust preview, add the [SDK and example dependencies](rust/README.md#install-the-preview)
+to a Cargo project. Tokio is the default. Other executors can use a
+[custom transport](rust/README.md#other-executors).
+
 ## Send a request
 
 Create a project API key in the [Stormedo dashboard](https://app.stormedo.com),
-then send a request that is delivered in 5 minutes and retried up to 5 times:
+then schedule a request for five minutes from now with up to five delivery
+attempts, including the first. Set `STORMEDO_TOKEN` in your environment.
 
 ```ts
 import { Stormedo } from "@stormedo/sdk";
@@ -77,6 +82,24 @@ request, err := client.Send(ctx, "https://example.com/webhook", stormedo.SendOpt
 	Delay:       5 * time.Minute,
 	MaxAttempts: 5,
 })
+```
+
+```rust
+use std::time::Duration;
+use stormedo::{Client, SendOptions};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::new(&std::env::var("STORMEDO_TOKEN")?)?;
+    let request = client.send("https://api.stormedo.com/ping", SendOptions {
+        body: Some(serde_json::json!({ "message": "hello from Stormedo" })),
+        delay: Some(Duration::from_secs(300)),
+        max_attempts: Some(5),
+        ..Default::default()
+    }).await?;
+    println!("Accepted {}", request.id);
+    Ok(())
+}
 ```
 
 The SDKs also cover batches, recurring schedules (cron or fixed interval),
