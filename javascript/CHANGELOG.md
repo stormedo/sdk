@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Stop automatic retries for bulk replay to avoid selecting another page after a lost response.
+- Validate supplied idempotency keys and require one batch result per submitted request.
+- Accept omitted optional response fields and retain the envelope request ID for malformed API errors.
+
 ## 0.4.0
 
 - `authenticateDelivery` and `verifyDelivery` accept `headers` instead of `signature` and `requestId`: a Fetch `Headers` object or a Node.js header record. The SDK reads `Stormedo-Signature` and `Stormedo-Request-Id` case-insensitively, throws `missing_header` for an absent or empty header and `duplicated_header` for a repeated, case-duplicated, or comma-joined one. Passing `headers` together with `signature` or `requestId` throws `TypeError`; omitting all three still throws `missing_header` as before. New exported types: `DeliveryHeaders`, `AuthenticateDeliveryFromHeadersInput`, and `VerifyDeliveryFromHeadersInput`. Existing calls and types are unchanged.

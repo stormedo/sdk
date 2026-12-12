@@ -98,6 +98,12 @@ stormedo.send(
 `BatchRequest`, `create_schedule`, and `ScheduleRequest` accept `max_wait` too.
 Request detail and schedules report the setting as `max_wait_seconds`.
 
+Keys must be nonblank, contain no control characters and fit in 255 bytes.
+Header keys must be ASCII.
+
+Bulk replay makes one attempt per page. If the response is lost, check
+progress before continuing because the next call may select different sources.
+
 Replay failed requests in bulk with the request list filters, except `status`.
 Each call examines up to `limit` failed requests (1 to 100, default 100), oldest
 first, and never replays the same source twice:

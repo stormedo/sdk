@@ -70,9 +70,6 @@ func (o object) get(name string) json.RawMessage {
 
 func (o object) present(name string) bool {
 	raw, ok := o.m[name]
-	if !ok {
-		o.r.fail(o.key(name), "missing")
-	}
 	return ok && !isNull(raw)
 }
 

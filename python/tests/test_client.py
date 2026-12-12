@@ -95,7 +95,7 @@ def test_batch_requests_are_typed_and_normalized_before_submission() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal captured
         captured = request
-        return _api_response({"requests": [ENQUEUED_REQUEST]})
+        return _api_response({"requests": [ENQUEUED_REQUEST, {**ENQUEUED_REQUEST, "id": "req_audit"}]})
 
     stormedo = Stormedo(
         "sm_key_test_secret",
@@ -957,3 +957,47 @@ def test_replay_all_failed_requests_keeps_progress_when_a_later_call_hits_the_li
             lambda request: _api_response(None, status=429, error=PLAN_LIMIT_ERROR),
         )
     assert error.value.code == "plan_limit_exceeded"
+
+
+def test_lost_bulk_replay_response_never_retries() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise httpx.ReadError("lost response", request=request)
+
+    client = Stormedo("test", _transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(StormedoError) as error:
+            client.replay_failed_requests(limit=1)
+        assert error.value.code == "network_error"
+        assert calls == 1
+    finally:
+        client.close()
+
+
+def test_submission_contract() -> None:
+    url = "https://example.org"
+    replies = iter([
+        _api_response({"requests": []}),
+        _api_response(None, status=400, error=42),
+        _api_response({"id": "req", "status": "queued", "project_id": "prj", "created_at": "2026-01-01T00:00:00Z"}),
+    ])
+    client = Stormedo("test", _transport=httpx.MockTransport(lambda _: next(replies)))
+    try:
+        for key in ("", " ", "a\tb", "x" * 256):
+            with pytest.raises(ValueError):
+                client.send(url, idempotency_key=key)
+            with pytest.raises(ValueError):
+                client.send_batch([BatchRequest(url=url, idempotency_key=key)])
+        with pytest.raises(StormedoError) as error:
+            client.send_batch([BatchRequest(url=url)])
+        assert error.value.code == "invalid_response"
+        with pytest.raises(StormedoError) as error:
+            client.send(url)
+        assert error.value.request_id == "server-request-id"
+        result = client.send(url)
+        assert result.scheduled_at is None and result.replayed_from_request_id is None
+    finally:
+        client.close()
