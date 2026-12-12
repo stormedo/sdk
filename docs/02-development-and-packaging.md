@@ -53,7 +53,7 @@ package `__init__.py`, and `py.typed` marks the installed package as typed.
 Run `uv run --locked python scripts/verify_package.py` to build the source
 distribution and wheel, inspect the wheel's license and typing metadata, and
 run the tests against an isolated wheel installation. Verified distributions
-are copied to `dist/`. All three packages use the MIT license.
+are copied to `dist/`. All four packages use the MIT license.
 
 ## Go
 
@@ -107,7 +107,7 @@ inspect the resulting archive before upload.
 The SDK CI workflow runs the distribution checks on Node 22, 24, and 26, and
 Python 3.10 through 3.14, and the Go checks on Go 1.26 and 1.27, with
 staticcheck and govulncheck on the newest Go only. Every SDK pull request and
-push to `main` checks all three languages. Backend signing changes need a fixture update in this repository
+push to `main` checks all four languages. Backend signing changes need a fixture update in this repository
 and a passing SDK CI run before release. CI uploads verified artifacts
 from Node 24 and Python 3.14. It does not upload packages to npm or PyPI, and nothing in CI publishes the Go
 module; only a `go/v*` tag does.
@@ -116,9 +116,38 @@ archives when publishing is enabled. See `03-releasing.md` for setup.
 
 ## Shared protocol fixtures
 
-All three test suites read `fixtures/delivery-signature-fixtures.json` from this
+All four test suites read `fixtures/delivery-signature-fixtures.json` from this
 repository. The application backend generates the canonical public fixture.
 When the signing contract changes, copy the regenerated fixture into this
 repository without editing its contents, run the JavaScript and Python
-distribution checks and the Go tests, and
+distribution checks and the Go and Rust tests, and
 commit the fixture update with the SDK changes. See `fixtures/README.md`.
+
+## Rust
+
+The crate in `rust/` targets Rust 1.88 and stable. Use `cargo add` for
+dependencies and check in the resulting lockfile. Install cargo-nextest
+and cargo-audit. Run the following from the SDK repository root.
+
+```bash
+cd rust
+cargo fmt --check
+cargo audit
+for features in --all-features --no-default-features; do
+    cargo clippy --locked --all-targets "$features" -- -D warnings
+    cargo nextest run --locked "$features"
+    cargo test --locked --doc "$features"
+done
+cargo package --locked
+export CARGO_TARGET_DIR="$PWD/target"
+crate="$PWD/target/package/stormedo-0.1.0"
+cargo nextest run --locked --manifest-path "$crate/Cargo.toml"
+scripts/check-consumer.sh "$crate"
+```
+
+Use the package directory for the version being checked. The script builds
+fresh Rust 2021 and 2024 consumers with and without the default transport.
+Without default features it also checks the dependency tree and exercises a
+send and a public key fetch. The crate uses Tokio for loopback tests. The
+shared signature vectors run in the checkout because they live outside the
+published crate.

@@ -1,0 +1,56 @@
+name: Release Rust SDK
+
+on:
+  push:
+    tags: ["sdk-rust-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-rust-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Require a matching crate version on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          python3 - <<'PY'
+          import os, tomllib
+          with open("rust/Cargo.toml", "rb") as manifest:
+              package = tomllib.load(manifest)["package"]
+          if package["name"] != "stormedo" or os.environ["GITHUB_REF_NAME"] != "sdk-rust-v" + package["version"]:
+              raise SystemExit("Release tag does not match the stormedo crate")
+          PY
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/sdk-ci.yml
+
+  publish:
+    needs: [version, checks]
+    if: vars.SDK_CRATES_IO_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify the crate before requesting credentials
+        working-directory: rust
+        run: cargo publish --locked --dry-run
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
+        id: auth
+      - name: Publish stormedo
+        working-directory: rust
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked

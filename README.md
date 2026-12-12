@@ -5,7 +5,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/stormedo/sdk/go.svg)](https://pkg.go.dev/github.com/stormedo/sdk/go)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Official JavaScript, TypeScript, Python and Go SDKs for [Stormedo](https://stormedo.com).
+Official JavaScript, TypeScript, Python, Go and Rust SDKs for [Stormedo](https://stormedo.com).
 
 Stormedo sends HTTP requests for your app: now, after a delay, or on a
 schedule. It retries failed deliveries with backoff and signs every delivery
@@ -17,6 +17,7 @@ count as extra requests.
 | JavaScript and TypeScript | [`@stormedo/sdk`](https://www.npmjs.com/package/@stormedo/sdk) | Node.js 22+ | [JavaScript SDK](https://stormedo.com/docs/sdks/javascript/) |
 | Python | [`stormedo`](https://pypi.org/project/stormedo/) | Python 3.10+ | [Python SDK](https://stormedo.com/docs/sdks/python/) |
 | Go | [`github.com/stormedo/sdk/go`](https://pkg.go.dev/github.com/stormedo/sdk/go) | Go 1.26+ | [Go SDK README](go/README.md) |
+| Rust | `stormedo` (in development) | Rust 1.88+ | [Rust SDK README](rust/README.md) |
 
 ## Install
 
@@ -80,15 +81,15 @@ request, err := client.Send(ctx, "https://example.com/webhook", stormedo.SendOpt
 
 The SDKs also cover batches, recurring schedules (cron or fixed interval),
 request history, cancel and replay. See the package READMEs:
-[JavaScript](javascript/README.md), [Python](python/README.md) and
-[Go](go/README.md).
+[JavaScript](javascript/README.md), [Python](python/README.md),
+[Go](go/README.md) and [Rust](rust/README.md).
 
 ## Verify deliveries
 
 Every delivery carries a `Stormedo-Signature` header. Every SDK verifies it
 against your project's public keys, so there is no shared secret to store:
 
-- `verifyDelivery` (`verify_delivery` in Python, `VerifyDelivery` in Go)
+- `verifyDelivery` (`verify_delivery` in Python and Rust, `VerifyDelivery` in Go)
   checks the signature, the request context and the exact raw body. In a Go
   `net/http` handler, `VerifyRequest` reads the headers and body for you.
 - `authenticateDelivery` (`authenticate_delivery`, `AuthenticateDelivery`)
@@ -106,7 +107,8 @@ delivery is at least once. See
 | [`javascript/`](javascript/) | JavaScript and TypeScript package |
 | [`python/`](python/) | Python package |
 | [`go/`](go/) | Go module |
-| [`fixtures/`](fixtures/) | Signing test vectors shared by all three languages |
+| [`rust/`](rust/) | Async Rust crate with a pluggable HTTP transport |
+| [`fixtures/`](fixtures/) | Signing test vectors shared by all four languages |
 | [`docs/`](docs/) | Architecture, development and release guides |
 
 ## Support and security
