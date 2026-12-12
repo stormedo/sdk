@@ -100,3 +100,45 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: Test
         run: go test -race -count=1 ./...
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ["1.88.0", stable]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Rust
+        run: |
+          rustup toolchain install "${{ matrix.rust }}" --profile minimal --component rustfmt,clippy
+          rustup override set "${{ matrix.rust }}"
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
+        with:
+          tool: cargo-nextest,cargo-audit
+      - name: Check formatting and dependencies
+        if: matrix.rust == 'stable'
+        run: |
+          cargo fmt --check
+          cargo audit
+      - name: Check both transport configurations
+        run: |
+          for features in --all-features --no-default-features; do
+            cargo clippy --locked --all-targets "$features" -- -D warnings
+            cargo nextest run --locked "$features"
+            cargo test --locked --doc "$features"
+          done
+      - name: Test the packaged crate and fresh consumers
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+        run: |
+          cargo package --locked
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          export CARGO_TARGET_DIR="$PWD/target"
+          crate="$PWD/target/package/stormedo-$version"
+          cargo nextest run --locked --manifest-path "$crate/Cargo.toml"
+          scripts/check-consumer.sh "$crate"

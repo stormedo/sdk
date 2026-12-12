@@ -85,9 +85,18 @@ and reports invalid arguments before any request with an error wrapping
 `ErrInvalidInput`, where JavaScript throws `TypeError` or `RangeError` and
 Python raises `TypeError` or `ValueError`.
 
-Automatic idempotency keys and a bounded retry may make request submission safe
-against a transient network failure. They do not replace application-level
-business idempotency.
+Submissions use a caller-supplied key or generate one when omitted. Go uses
+the empty string for omission. Keys must be nonblank, contain no control
+characters and fit in 255 bytes. HTTP header keys must be ASCII. A batch
+response must contain exactly one result per submitted item. An omitted
+optional model field has the same meaning as an explicit null. Validate the
+type whenever a value is present.
+
+Never automatically retry bulk replay. After a lost response, accepted
+sources disappear from the next query. Retrying can consume another page
+and leave the caller unaware of the first page's results. Schedule updates
+and deletes also run once. Other operations may retry one network failure.
+Applications remain responsible for business idempotency.
 
 ## Delivery verification contract
 
@@ -186,3 +195,21 @@ helper for `net/http`, `VerifyRequest`, because `net/http` is part of the
 standard library. It takes the expected URL and method from the caller, reads
 exactly one value of each Stormedo header, caps the body at 256 KiB, and
 leaves the body readable for the handler.
+
+## Rust transport and verification
+
+The Rust SDK exposes one async client and a separate delivery verifier.
+The default constructors use reqwest on Tokio. Without default features,
+both accept a shared transport implementing one bounded HTTP attempt.
+The SDK owns idempotency and retries. The transport handles redirects by
+returning the original status, validates TLS and applies the timeout and
+response limit through the last byte. See [the adapter contract](../rust/README.md#other-executors).
+
+Default verifiers share signing keys by trusted JWKS URL. Custom transports
+also require the same transport instance to share entries. Each refresh
+runs on the caller's executor. Fresh keys remain readable during refresh.
+Cancellation leaves the cooldown in place for unknown keys. A waiter can
+take over a cold or expired fetch. An unfinished fetch never replaces a
+valid key set. Verification uses
+the shared fixtures and accepts either a borrowed HTTP header map or two
+individually checked values.

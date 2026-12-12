@@ -211,3 +211,23 @@ Recovery is different from npm and PyPI:
   skips the retracted version and warns users who already depend on it.
 - From `v2` onward the module path must end in `/v2`. That only matters after
   a `v1` release and a breaking change.
+
+## Rust releases
+
+Use `sdk-rust-v<version>` on a reviewed main commit. The version must
+match `rust/Cargo.toml`. Update the lockfile, run the Rust distribution
+checks and inspect the crate contents before tagging. Keep
+`SDK_CRATES_IO_PUBLISH_ENABLED` disabled for the first release.
+
+For a new crate, verify the name is available and publish the reviewed
+version from `rust/` with `cargo publish --locked` using a short-lived
+token from the stormedo-team crates.io account. Verify the owner and
+published contents before announcing availability. Never use a personal
+registry account.
+
+For subsequent releases, configure crates.io trusted publishing for
+`stormedo/sdk` and `sdk-rust-release.yml`. Enable the repository variable
+`SDK_CRATES_IO_PUBLISH_ENABLED` with value `true` only after configuring
+trust. The workflow checks tag and ancestry, reruns SDK CI, performs a
+dry run, and obtains a short-lived publishing token through GitHub OIDC.
+Confirm the published version builds in a fresh application.

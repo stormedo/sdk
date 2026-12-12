@@ -1,0 +1,33 @@
+[package]
+name = "stormedo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Async Stormedo client for durable HTTP requests, schedules and signed deliveries"
+repository = "https://github.com/stormedo/sdk"
+include = ["src/**", "tests/**", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[dependencies]
+async-lock = "3"
+base64 = "0.22"
+bytes = "1"
+ed25519-dalek = "3"
+getrandom = "0.4"
+http = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
+url = "2"
+
+[features]
+default = ["reqwest"]
+reqwest = ["dep:reqwest"]
+
+[dev-dependencies]
+futures-lite = "2"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
