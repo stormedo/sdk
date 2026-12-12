@@ -32,8 +32,17 @@ client, err := stormedo.New(token)
 verifier, err := stormedo.NewDeliveryVerifier(projectID)
 ```
 
-Endpoint and issuer overrides are optional constructor arguments (functional
-options in Go) for local or self-hosted deployments. They must not make the production path harder to use.
+```rust
+let client = stormedo::Client::new(&token)?;
+let verifier = stormedo::DeliveryVerifier::new(&project_id)?;
+```
+
+Rust's default constructors use Tokio. For a different executor, pass a
+shared transport to each type's `with_transport` constructor. Rust exposes
+endpoint overrides through `Client::with_base_url` and
+`DeliveryVerifier::with_endpoints`. The other SDKs accept optional constructor
+arguments or functional options in Go.
+
 Python provides separate synchronous and asynchronous clients and verifiers so
 applications do not need to bridge execution models themselves. Go has one
 client and one verifier; every network call takes a `context.Context`, and
@@ -54,17 +63,20 @@ The client owns Stormedo authentication, request serialization, response
 mapping, and stable SDK errors. Destination authorization headers remain part
 of the forwarded request and must never replace the Stormedo project token.
 
-Validate the response fields used by public models. Malformed remote data
-raises `StormedoError` (`*stormedo.Error` in Go) with `invalid_response`, the
-HTTP status, and the API request ID. Ignore unknown additive fields. Enum-like response fields, such as
-statuses, methods, retry reasons, and delay sources, accept any string so a new
+Validate the response fields used by public models. For malformed remote
+data, JavaScript and Python raise `StormedoError`. Go returns
+`*stormedo.Error` and Rust returns `stormedo::Error`. Include
+`invalid_response`, the HTTP status and the API request ID when available.
+Ignore unknown additive fields. Enum-like response fields, such as statuses,
+methods, retry reasons and delay sources, accept any string so a new
 API value does not require an SDK release. Their types list the known values
 for editor completion, and callers must handle unknown values. A wrong JSON
 type still raises `invalid_response`. An unknown schedule timing `type` maps
 to `{ type: "unknown", rawType }` in JavaScript and keeps the raw `type` with
-empty cron and interval fields in Python and Go. Go parses response
-timestamps into `time.Time` and treats one that is not RFC 3339 as
-`invalid_response`; JavaScript and Python return them as strings. Serialize submission bodies once
+empty cron and interval fields in Python and Go. Rust preserves the string
+as `ScheduleTiming::Unknown`. Go and Rust parse RFC 3339 timestamps into
+`time.Time` and `OffsetDateTime` respectively and reject invalid timestamps.
+JavaScript and Python return them as strings. Serialize submission bodies once
 before retrying so the original body and idempotency key stay together.
 
 `maxAttempts` and `max_attempts` count total delivery attempts, including the
@@ -79,8 +91,10 @@ values, then serialize seconds and RFC 3339 timestamps for the API.
 Single and batch sends use the same native timing inputs. JavaScript accepts
 duration objects and `Date`; Python accepts `timedelta` and timezone-aware
 `datetime`; Go accepts `time.Duration` and `time.Time`, where the zero value
-means unset. Python and Go batch items are typed `BatchRequest` values rather
-than raw dictionaries. Go splits JSON and raw sends into `Send` and `SendRaw`,
+means unset. Rust accepts `std::time::Duration` and `OffsetDateTime` and uses
+`None` for omitted inputs. Python, Go and Rust use typed `BatchRequest` items.
+Rust exposes `send` and `send_raw` and reports local validation errors as
+`invalid_input`. Go splits JSON and raw sends into `Send` and `SendRaw`,
 and reports invalid arguments before any request with an error wrapping
 `ErrInvalidInput`, where JavaScript throws `TypeError` or `RangeError` and
 Python raises `TypeError` or `ValueError`.
@@ -173,12 +187,11 @@ timeout, redirect, transport, and Ed25519 key requirements. Custom JWKS URLs
 cannot contain credentials, a query, or a fragment. HTTPS is required except
 for loopback development.
 
-JavaScript's five-second deadline includes reading the JWKS body. Python uses
-a five-second HTTPX inactivity timeout per transport operation, so a download
-that keeps making progress can take longer than five seconds overall. Go, like
-JavaScript, bounds the whole fetch including the body to five seconds. Its
-shared fetch runs detached from the caller that started it, so a cancelled
-caller does not fail the others waiting on the same refresh.
+JavaScript, Go and the default Rust transport bound the whole fetch,
+including the response body, to five seconds. Python uses a five-second
+HTTPX inactivity timeout per transport operation, so a download that keeps
+making progress can take longer overall. Go runs the shared fetch separately
+so a caller can cancel without interrupting other waiters.
 
 ## Cross-language consistency
 
@@ -210,6 +223,5 @@ also require the same transport instance to share entries. Each refresh
 runs on the caller's executor. Fresh keys remain readable during refresh.
 Cancellation leaves the cooldown in place for unknown keys. A waiter can
 take over a cold or expired fetch. An unfinished fetch never replaces a
-valid key set. Verification uses
-the shared fixtures and accepts either a borrowed HTTP header map or two
-individually checked values.
+valid key set. Use `DeliveryHeaders::Headers` for a borrowed HTTP header
+map. Use `DeliveryHeaders::Values` only after rejecting duplicate headers.

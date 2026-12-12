@@ -1,30 +1,49 @@
 # Stormedo Rust SDK
 
 Send durable HTTP requests, manage schedules and verify signed deliveries.
-Requires Rust 1.88 or newer. During development use a path dependency on
-the `rust` directory of [stormedo/sdk](https://github.com/stormedo/sdk).
+Requires Rust 1.88 or newer. The default transport uses reqwest with rustls
+on Tokio. You can also [bring your own transport](#other-executors).
+
+## Install the preview
+
+From a Cargo project, install the preview from the public SDK repository.
+The examples use Tokio and `serde_json`.
+
+```bash
+cargo add --git https://github.com/stormedo/sdk.git --rev 8f8cb0c04b5942c0f55f61d2bb3e00b737ddb880 stormedo
+cargo add tokio@1 --features macros,rt-multi-thread
+cargo add serde_json@1
+```
+
+To work against a local checkout, replace the first command with
+`cargo add --path ../sdk/rust`, adjusting the path to your checkout.
 
 ## Send a request
 
-The default transport uses reqwest with rustls on Tokio. Reuse the client
-across tasks. Run the following example inside an async application.
+Create a project API key in the [dashboard](https://app.stormedo.com) and set
+`STORMEDO_TOKEN` in your server environment. In a Tokio application, create a
+client with `Client::new(&std::env::var("STORMEDO_TOKEN")?)?` and reuse it
+across tasks. The [repository quickstart](https://github.com/stormedo/sdk#send-a-request)
+shows a complete program.
+
+This function schedules a test delivery for five minutes from now. It returns
+the accepted request ID. Use that ID to check the delivery outcome in the
+dashboard or with `get_request`.
 
 ```rust,no_run
-# #[cfg(feature = "reqwest")]
-# async fn example() -> Result<(), Box<dyn std::error::Error>> {
 use std::time::Duration;
 use stormedo::{Client, SendOptions};
 
-let client = Client::new(&std::env::var("STORMEDO_TOKEN")?)?;
-let request = client.send("https://example.com/webhook", SendOptions {
-    body: Some(serde_json::json!({ "event": "created" })),
-    delay: Some(Duration::from_secs(300)),
-    max_attempts: Some(5),
-    ..Default::default()
-}).await?;
-println!("{}", request.id);
-# Ok(())
-# }
+async fn schedule_ping(client: &Client) -> Result<String, stormedo::Error> {
+    let options = SendOptions {
+        body: Some(serde_json::json!({ "event": "created" })),
+        delay: Some(Duration::from_secs(300)),
+        max_attempts: Some(5),
+        ..Default::default()
+    };
+    let request = client.send("https://api.stormedo.com/ping", options).await?;
+    Ok(request.id)
+}
 ```
 
 Use `None` to omit the body and `Some(serde_json::Value::Null)` for a JSON
@@ -33,29 +52,49 @@ null. Set either `delay` (1 second to 30 days) or `deliver_at` (an
 300 seconds, `max_attempts` is 1 to 20 including the first delivery and
 `max_wait` caps retry delays at 1 hour to 1 day. Durations use whole seconds.
 
-```rust,no_run
-# async fn examples(client: &stormedo::Client) -> Result<(), stormedo::Error> {
-use stormedo::{BatchRequest, Bytes, RequestFilters, SendRawOptions};
+## Send raw bytes or a batch
 
-let url = "https://example.com/webhook";
-let raw = client.send_raw(url, Bytes::from_static(b"a=1&b=2"), SendRawOptions {
-    content_type: Some("application/x-www-form-urlencoded".into()),
-    ..Default::default()
-}).await?;
-let batch = client.send_batch(vec![
-    BatchRequest { url: url.into(), options: Default::default() },
-], None).await?;
-let page = client.list_requests(None, RequestFilters::default()).await?;
-let detail = client.get_request(&raw.id).await?;
-let attempts = client.list_request_attempts(&raw.id).await?;
-# Ok(())
-# }
+```rust,no_run
+use stormedo::{BatchRequest, Bytes, Client, SendRawOptions};
+
+async fn submit(client: &Client, url: &str) -> Result<(), stormedo::Error> {
+    let options = SendRawOptions {
+        content_type: Some("application/x-www-form-urlencoded".into()),
+        ..Default::default()
+    };
+    let raw = client.send_raw(url, Bytes::from_static(b"a=1&b=2"), options).await?;
+    println!("Raw request {}", raw.id);
+
+    let items = vec![BatchRequest { url: url.into(), options: Default::default() }];
+    let batch = client.send_batch(items, None).await?;
+    for request in batch {
+        println!("Batch item {}", request.id);
+    }
+    Ok(())
+}
 ```
 
 Raw sends preserve every byte. Destination headers travel separately from
 the API token. Batches accept 1 to 100 requests with unique per-item keys.
 The final argument of `send_batch` sets the whole batch's idempotency key.
 
+## Inspect, cancel and replay requests
+
+```rust,no_run
+use stormedo::{Client, RequestFilters};
+
+async fn inspect(client: &Client, id: &str) -> Result<(), stormedo::Error> {
+    let page = client.list_requests(None, RequestFilters::default()).await?;
+    println!("{} requests on this page", page.items.len());
+    let detail = client.get_request(id).await?;
+    let attempts = client.list_request_attempts(id).await?;
+    println!("{} after {} attempts", detail.summary.status.as_str(), attempts.len());
+    Ok(())
+}
+```
+
+Pass `page.next_cursor` as `RequestFilters.cursor` for the next page, keeping
+the same filters. A new request can take a moment to appear in history.
 Use `cancel_request` to cancel pending work and `replay_request` for a new
 copy. `replay_failed_requests` returns one page. `replay_all_failed_requests`
 follows the cursor. If the plan limit interrupts a pass, save `next_cursor`
@@ -65,27 +104,25 @@ as an error.
 ## Schedules
 
 ```rust,no_run
-# async fn schedule(client: &stormedo::Client) -> Result<(), stormedo::Error> {
-use stormedo::{ScheduleRequest, ScheduleUpdate, Timing};
 use std::time::Duration;
+use stormedo::{Client, ScheduleRequest, ScheduleUpdate, Timing};
 
-let schedule = client.create_schedule(
-    "Sync",
-    Timing::interval(Duration::from_secs(300), None),
-    ScheduleRequest {
-        url: "https://example.com/sync".into(),
+async fn schedule(client: &Client, url: &str) -> Result<(), stormedo::Error> {
+    let request = ScheduleRequest {
+        url: url.into(),
         method: Some("PUT".into()),
         timeout: Some(Duration::from_secs(30)),
         ..Default::default()
-    },
-    None,
-).await?;
-client.update_schedule(&schedule.id, ScheduleUpdate {
-    timing: Some(Timing::cron("0 3 * * *", "UTC")),
-    ..Default::default()
-}).await?;
-# Ok(())
-# }
+    };
+    let timing = Timing::interval(Duration::from_secs(300), None);
+    let schedule = client.create_schedule("Sync", timing, request, None).await?;
+    let changes = ScheduleUpdate {
+        timing: Some(Timing::cron("0 3 * * *", "UTC")),
+        ..Default::default()
+    };
+    client.update_schedule(&schedule.id, changes).await?;
+    Ok(())
+}
 ```
 
 Intervals range from 1 minute to 30 days in whole minutes. On creation,
@@ -118,18 +155,21 @@ original bytes before parsing the body. The verifier checks both required
 headers and rejects repeated or comma-joined values.
 
 ```rust,no_run
-# async fn receive(verifier: &stormedo::DeliveryVerifier,
-#     headers: &stormedo::http::HeaderMap, body: &[u8])
-#     -> Result<(), stormedo::VerificationError> {
-let delivery = verifier.verify_delivery(
-    stormedo::DeliveryHeaders::Headers(headers),
-    "https://example.com/webhook",
-    "POST",
-    body,
-).await?;
-println!("{}", delivery.request_id);
-# Ok(())
-# }
+use stormedo::{DeliveryHeaders, DeliveryVerifier, VerificationError, http::HeaderMap};
+
+async fn receive(
+    verifier: &DeliveryVerifier,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<String, VerificationError> {
+    let delivery = verifier.verify_delivery(
+        DeliveryHeaders::Headers(headers),
+        "https://example.com/webhook",
+        "POST",
+        body,
+    ).await?;
+    Ok(delivery.request_id)
+}
 ```
 
 Construct the verifier with `DeliveryVerifier::new("prj_...")?`. No token
@@ -142,7 +182,15 @@ effect to prevent duplicate processing.
 
 ## Other executors
 
-Disable the default features and implement [Transport]. Pass the same
+For a fresh project on another executor, install the SDK without the
+default transport. This leaves Tokio and reqwest out of the SDK's runtime
+dependencies.
+
+```bash
+cargo add --git https://github.com/stormedo/sdk.git --rev 8f8cb0c04b5942c0f55f61d2bb3e00b737ddb880 stormedo --no-default-features
+```
+
+Implement `Transport` with your HTTP client. Pass the same
 `Arc<dyn Transport>` to `Client::with_transport` and
 `DeliveryVerifier::with_transport`. The adapter owns the connection pool,
 TLS validation, timeout and response byte limit. It must return complete
@@ -160,10 +208,12 @@ impl Transport for Offline {
     }
 }
 
-let transport = std::sync::Arc::new(Offline);
-let client = stormedo::Client::with_transport("example", transport.clone())?;
-let verifier = stormedo::DeliveryVerifier::with_transport("prj_example", transport)?;
-# Ok::<(), stormedo::Error>(())
+fn main() -> Result<(), stormedo::Error> {
+    let transport = std::sync::Arc::new(Offline);
+    let _client = stormedo::Client::with_transport("example", transport.clone())?;
+    let _verifier = stormedo::DeliveryVerifier::with_transport("prj_example", transport)?;
+    Ok(())
+}
 ```
 
 The API timeout is 30 seconds per attempt. Signing key downloads have a
