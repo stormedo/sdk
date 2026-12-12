@@ -2,6 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/@stormedo/sdk?label=npm)](https://www.npmjs.com/package/@stormedo/sdk)
 [![PyPI](https://img.shields.io/pypi/v/stormedo?label=PyPI)](https://pypi.org/project/stormedo/)
+[![crates.io](https://img.shields.io/crates/v/stormedo)](https://crates.io/crates/stormedo)
 [![Go Reference](https://pkg.go.dev/badge/github.com/stormedo/sdk/go.svg)](https://pkg.go.dev/github.com/stormedo/sdk/go)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -17,7 +18,7 @@ count as extra requests.
 | JavaScript and TypeScript | [`@stormedo/sdk`](https://www.npmjs.com/package/@stormedo/sdk) | Node.js 22+ | [JavaScript SDK](https://stormedo.com/docs/sdks/javascript/) |
 | Python | [`stormedo`](https://pypi.org/project/stormedo/) | Python 3.10+ | [Python SDK](https://stormedo.com/docs/sdks/python/) |
 | Go | [`github.com/stormedo/sdk/go`](https://pkg.go.dev/github.com/stormedo/sdk/go) | Go 1.26+ | [Go SDK README](go/README.md) |
-| Rust | `stormedo` (in development) | Rust 1.88+ | [Rust SDK README](rust/README.md) |
+| Rust | [`stormedo`](https://crates.io/crates/stormedo) | Rust 1.88+ | [Rust SDK README](rust/README.md) |
 
 ## Install
 
@@ -33,8 +34,12 @@ pip install stormedo
 go get github.com/stormedo/sdk/go
 ```
 
-For the Rust preview, add the [SDK and example dependencies](rust/README.md#install-the-preview)
-to a Cargo project. Tokio is the default. Other executors can use a
+```bash
+cargo add stormedo@0.1.0
+```
+
+The [Rust example](rust/README.md#install) also uses Tokio and `serde_json`.
+Other executors can use a
 [custom transport](rust/README.md#other-executors).
 
 ## Send a request
