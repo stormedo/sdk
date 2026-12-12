@@ -364,3 +364,31 @@ test("bounds a shared JWKS body download and recovers on the next request", {
 	);
 	assert.equal(calls, 2);
 });
+
+test("never retries a lost bulk replay response", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => {
+		throw new Error("lost response");
+	});
+	await assert.rejects(new Stormedo("test").replayFailedRequests({limit: 1}), { code: "network_error" });
+	assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("checks submission keys, batch counts and error context", async (t) => {
+	const sdk = new Stormedo("test");
+	const url = "https://example.org";
+	const responses = [
+		envelope({ requests: [] }),
+		{ success: false, data: null, error: 42, request_id: "trace" },
+		envelope({ id: "req", project_id: "prj", status: "queued", created_at: "2026-01-01T00:00:00Z" }),
+	];
+	t.mock.method(globalThis, "fetch", async () => Response.json(responses.shift()));
+	for (const idempotencyKey of ["", " ", "a\tb", "x".repeat(256)]) {
+		await assert.rejects(sdk.send(url, { idempotencyKey }), TypeError);
+		await assert.rejects(sdk.sendBatch([{ url, idempotencyKey }]), TypeError);
+	}
+	await assert.rejects(sdk.sendBatch([{ url }]), { code: "invalid_response" });
+	await assert.rejects(sdk.send(url), { code: "invalid_response", requestId: "trace" });
+	const result = await sdk.send(url);
+	assert.equal(result.scheduledAt, null);
+	assert.equal(result.replayedFromRequestId, null);
+});

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, TypeVar
 from urllib.parse import quote, urlsplit, urlunsplit
 from uuid import uuid4
@@ -134,7 +136,7 @@ class Stormedo:
     ) -> tuple[EnqueuedRequest, ...]:
         return self._execute(
             _send_batch_spec(requests, idempotency_key=idempotency_key),
-            _map_batch,
+            partial(_map_batch, expected=len(requests)),
         )
 
     def list_requests(
@@ -425,7 +427,7 @@ class AsyncStormedo:
     ) -> tuple[EnqueuedRequest, ...]:
         return await self._execute(
             _send_batch_spec(requests, idempotency_key=idempotency_key),
-            _map_batch,
+            partial(_map_batch, expected=len(requests)),
         )
 
     async def list_requests(
@@ -860,6 +862,7 @@ def _validate_batch_requests(requests: Sequence[BatchRequest]) -> None:
             raise TypeError("every batch item must be a BatchRequest")
         if request.idempotency_key is None:
             continue
+        _validate_idempotency_key(request.idempotency_key)
         if request.idempotency_key in idempotency_keys:
             raise ValueError("per-item idempotency keys must be unique within a batch")
         idempotency_keys.add(request.idempotency_key)
@@ -923,7 +926,6 @@ def _replay_failed_spec(
         "requests/replay",
         {"Content-Type": "application/json"},
         json=payload,
-        retry_network_error=True,
     )
 
 
@@ -1155,20 +1157,22 @@ def _parse_response(
             status=response.status_code,
             request_id=request_id,
         ) from error
-    if (
-        not isinstance(envelope, dict)
-        or not isinstance(envelope.get("success"), bool)
-        or "data" not in envelope
-        or "error" not in envelope
-        or (
-            envelope["error"] is not None
-            and (
-                not isinstance(envelope["error"], dict)
-                or not isinstance(envelope["error"].get("code"), str)
-                or not isinstance(envelope["error"].get("message"), str)
-            )
+    valid_envelope = (
+        isinstance(envelope, dict)
+        and isinstance(envelope.get("success"), bool)
+        and "data" in envelope
+        and "error" in envelope
+        and isinstance(envelope.get("request_id"), str)
+    )
+    if valid_envelope:
+        request_id = envelope["request_id"] or request_id
+    if not valid_envelope or (
+        envelope["error"] is not None
+        and (
+            not isinstance(envelope["error"], dict)
+            or not isinstance(envelope["error"].get("code"), str)
+            or not isinstance(envelope["error"].get("message"), str)
         )
-        or not isinstance(envelope.get("request_id"), str)
     ):
         raise StormedoError(
             "Stormedo returned an invalid API response.",
@@ -1176,7 +1180,6 @@ def _parse_response(
             status=response.status_code,
             request_id=request_id,
         )
-    request_id = envelope.get("request_id") or request_id
     error = envelope.get("error")
     if not response.is_success or not envelope["success"]:
         api_error = error if isinstance(error, dict) else {}
@@ -1220,9 +1223,9 @@ def _map_enqueued(value: object) -> EnqueuedRequest:
     return EnqueuedRequest(
         id=_string(data["id"]),
         project_id=_string(data["project_id"]),
-        replayed_from_request_id=_nullable(data["replayed_from_request_id"], _string),
+        replayed_from_request_id=_nullable(data.get("replayed_from_request_id"), _string),
         status=_string(data["status"]),
-        scheduled_at=_nullable(data["scheduled_at"], _string),
+        scheduled_at=_nullable(data.get("scheduled_at"), _string),
         created_at=_string(data["created_at"]),
     )
 
@@ -1231,16 +1234,16 @@ def _map_request_summary(value: object) -> RequestSummary:
     data = _as_dict(value)
     return RequestSummary(
         id=_string(data["id"]),
-        replayed_from_request_id=_nullable(data["replayed_from_request_id"], _string),
-        schedule_id=_nullable(data["schedule_id"], _string),
+        replayed_from_request_id=_nullable(data.get("replayed_from_request_id"), _string),
+        schedule_id=_nullable(data.get("schedule_id"), _string),
         url=_string(data["url"]),
         method=_string(data["method"]),
         queue=_string(data["queue"]),
         status=_string(data["status"]),
-        scheduled_at=_nullable(data["scheduled_at"], _string),
+        scheduled_at=_nullable(data.get("scheduled_at"), _string),
         created_at=_string(data["created_at"]),
-        started_at=_nullable(data["started_at"], _string),
-        completed_at=_nullable(data["completed_at"], _string),
+        started_at=_nullable(data.get("started_at"), _string),
+        completed_at=_nullable(data.get("completed_at"), _string),
     )
 
 
@@ -1248,7 +1251,7 @@ def _map_request_list_page(value: object) -> RequestListPage:
     data = _as_dict(value)
     return RequestListPage(
         items=tuple(_map_request_summary(item) for item in _as_list(data["items"])),
-        next_cursor=_nullable(data["next_cursor"], _string),
+        next_cursor=_nullable(data.get("next_cursor"), _string),
         history_retention_days=_integer(data["history_retention_days"]),
         history_cutoff_at=_string(data["history_cutoff_at"]),
         has_hidden_history=_boolean(data["has_hidden_history"]),
@@ -1267,11 +1270,11 @@ def _map_retry(value: object) -> RequestRetryDecision:
     data = _as_dict(value)
     return RequestRetryDecision(
         reason=_string(data["reason"]),
-        retry_after_raw=_nullable(data["retry_after_raw"], _string),
+        retry_after_raw=_nullable(data.get("retry_after_raw"), _string),
         retry_after_truncated=_boolean(data["retry_after_truncated"]),
         retry_after_escaped=_boolean(data["retry_after_escaped"]),
-        retry_after_status=_nullable(data["retry_after_status"], _string),
-        retry_after_delay_ms=_nullable(data["retry_after_delay_ms"], _integer),
+        retry_after_status=_nullable(data.get("retry_after_status"), _string),
+        retry_after_delay_ms=_nullable(data.get("retry_after_delay_ms"), _integer),
         backoff_delay_ms=_integer(data["backoff_delay_ms"]),
         selected_delay_ms=_integer(data["selected_delay_ms"]),
         delay_source=_string(data["delay_source"]),
@@ -1284,12 +1287,12 @@ def _map_request_attempt(value: object) -> RequestAttempt:
     return RequestAttempt(
         attempt_number=_integer(data["attempt_number"]),
         status=_string(data["status"]),
-        response_status_code=_nullable(data["response_status_code"], _integer),
-        error_message=_nullable(data["error_message"], _string),
+        response_status_code=_nullable(data.get("response_status_code"), _integer),
+        error_message=_nullable(data.get("error_message"), _string),
         duration_ms=_integer(data["duration_ms"]),
         started_at=_string(data["started_at"]),
         completed_at=_string(data["completed_at"]),
-        retry=_nullable(data["retry"], _map_retry),
+        retry=_nullable(data.get("retry"), _map_retry),
     )
 
 
@@ -1297,8 +1300,8 @@ def _map_request_detail(value: object) -> RequestDetail:
     data = _as_dict(value)
     return RequestDetail(
         id=_string(data["id"]),
-        replayed_from_request_id=_nullable(data["replayed_from_request_id"], _string),
-        schedule_id=_nullable(data["schedule_id"], _string),
+        replayed_from_request_id=_nullable(data.get("replayed_from_request_id"), _string),
+        schedule_id=_nullable(data.get("schedule_id"), _string),
         url=_string(data["url"]),
         method=_string(data["method"]),
         max_attempts=_integer(data["max_attempts"]),
@@ -1306,15 +1309,15 @@ def _map_request_detail(value: object) -> RequestDetail:
         timeout_seconds=_integer(data["timeout_seconds"]),
         queue=_string(data["queue"]),
         metadata=_string_map(data["metadata"]),
-        content_type=_nullable(data["content_type"], _string),
+        content_type=_nullable(data.get("content_type"), _string),
         headers=_string_map(data["headers"]),
         status=_string(data["status"]),
-        scheduled_at=_nullable(data["scheduled_at"], _string),
+        scheduled_at=_nullable(data.get("scheduled_at"), _string),
         created_at=_string(data["created_at"]),
         updated_at=_string(data["updated_at"]),
-        started_at=_nullable(data["started_at"], _string),
-        completed_at=_nullable(data["completed_at"], _string),
-        cancelled_at=_nullable(data["cancelled_at"], _string),
+        started_at=_nullable(data.get("started_at"), _string),
+        completed_at=_nullable(data.get("completed_at"), _string),
+        cancelled_at=_nullable(data.get("cancelled_at"), _string),
         attempts=_map_attempts(data["attempts"]),
     )
 
@@ -1331,9 +1334,9 @@ def _map_schedule_summary(value: object) -> ScheduleSummary:
         max_attempts=_integer(data["max_attempts"]),
         max_wait_seconds=_integer(data["max_wait_seconds"]),
         timeout_seconds=_integer(data["timeout_seconds"]),
-        next_run_at=_nullable(data["next_run_at"], _string),
-        last_run_at=_nullable(data["last_run_at"], _string),
-        last_run_outcome=_nullable(data["last_run_outcome"], _string),
+        next_run_at=_nullable(data.get("next_run_at"), _string),
+        last_run_at=_nullable(data.get("last_run_at"), _string),
+        last_run_outcome=_nullable(data.get("last_run_outcome"), _string),
         created_at=_string(data["created_at"]),
         updated_at=_string(data["updated_at"]),
     )
@@ -1347,16 +1350,19 @@ def _map_schedule_detail(value: object) -> ScheduleDetail:
         timing=_map_timing(data["timing"]),
         status=_string(data["status"]),
         request=_map_schedule_request(data["request"]),
-        next_run_at=_nullable(data["next_run_at"], _string),
-        last_run_at=_nullable(data["last_run_at"], _string),
-        last_run_outcome=_nullable(data["last_run_outcome"], _string),
+        next_run_at=_nullable(data.get("next_run_at"), _string),
+        last_run_at=_nullable(data.get("last_run_at"), _string),
+        last_run_outcome=_nullable(data.get("last_run_outcome"), _string),
         created_at=_string(data["created_at"]),
         updated_at=_string(data["updated_at"]),
     )
 
 
-def _map_batch(value: object) -> tuple[EnqueuedRequest, ...]:
-    return tuple(_map_enqueued(item) for item in _as_list(_as_dict(value)["requests"]))
+def _map_batch(value: object, *, expected: int) -> tuple[EnqueuedRequest, ...]:
+    items = _as_list(_as_dict(value)["requests"])
+    if len(items) != expected:
+        raise ValueError("unexpected batch result count")
+    return tuple(_map_enqueued(item) for item in items)
 
 
 def _map_attempts(value: object) -> tuple[RequestAttempt, ...]:
@@ -1456,8 +1462,23 @@ def _resource_id(value: str) -> str:
     return quote(value, safe="")
 
 
+def _validate_idempotency_key(value: str) -> None:
+    if (
+        not value.strip()
+        or len(value.encode()) > 255
+        or any(unicodedata.category(c) == "Cc" for c in value)
+    ):
+        raise ValueError("expected a nonblank idempotency key of at most 255 bytes without control characters")
+
+
 def _idempotency_headers(value: str | None) -> dict[str, str]:
-    return {"Idempotency-Key": str(uuid4()) if value is None else value}
+    if value is None:
+        value = str(uuid4())
+    else:
+        _validate_idempotency_key(value)
+        if not value.isascii():
+            raise ValueError("Idempotency-Key headers must be ASCII")
+    return {"Idempotency-Key": value}
 
 
 def _without_none(values: Mapping[str, object | None]) -> dict[str, Any]:

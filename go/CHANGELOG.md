@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Stop automatic retries for bulk replay to avoid selecting another page after a lost response.
+- Validate supplied idempotency keys and require one batch result per submitted request.
+- Accept omitted optional response fields and retain the envelope request ID for malformed API errors.
+
 ## 0.1.0
 
 - Add the Go module `github.com/stormedo/sdk/go` (package `stormedo`) with no dependencies outside the standard library. Requires Go 1.26 or newer.

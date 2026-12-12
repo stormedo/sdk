@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Stop automatic retries for bulk replay to avoid selecting another page after a lost response.
+- Validate supplied idempotency keys and require one batch result per submitted request.
+- Accept omitted optional response fields and retain the envelope request ID for malformed API errors.
+
 ## 0.4.0
 
 - `authenticate_delivery` and `verify_delivery` on `DeliveryVerifier` and `AsyncDeliveryVerifier` accept a keyword-only `headers` argument instead of `signature` and `request_id`: the header object from FastAPI, Starlette, Flask, Werkzeug, Django, or aiohttp, a mapping, or an iterable of `(name, value)` pairs. The SDK reads `Stormedo-Signature` and `Stormedo-Request-Id` case-insensitively, raises `missing_header` for an absent or empty header and `duplicated_header` for a repeated, case-duplicated, or comma-joined one. Passing both forms or neither raises `TypeError`. `DeliveryHeaders` is exported for type hints. Existing calls are unchanged.

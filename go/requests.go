@@ -317,6 +317,9 @@ func (c *Client) SendBatch(ctx context.Context, requests []BatchRequest, opts Se
 	items := make([]deliveryPayload, 0, len(requests))
 	for _, request := range requests {
 		if request.IdempotencyKey != "" {
+			if !validIdempotencyKey(request.IdempotencyKey) {
+				return nil, invalidInput("expected a nonblank item idempotency key of at most 255 bytes without control characters")
+			}
 			if seen[request.IdempotencyKey] {
 				return nil, invalidInput("per-item idempotency keys must be unique within a batch")
 			}
@@ -337,7 +340,11 @@ func (c *Client) SendBatch(ctx context.Context, requests []BatchRequest, opts Se
 	}
 	return call(c, ctx, req, func(r *reader, raw json.RawMessage) []EnqueuedRequest {
 		data := r.object(raw, "data")
-		return objects(r, data.get("requests"), "data.requests", readEnqueued)
+		results := objects(r, data.get("requests"), "data.requests", readEnqueued)
+		if len(results) != len(items) {
+			r.fail("data.requests", "expected one result per submitted request")
+		}
+		return results
 	})
 }
 
@@ -427,6 +434,7 @@ func (c *Client) replayFailedRequests(ctx context.Context, opts ReplayFailedRequ
 	if err != nil {
 		return nil, err
 	}
+	req.retry = false
 	if !requireCursor {
 		return call(c, ctx, req, parseFailedRequestReplay)
 	}
@@ -610,9 +618,7 @@ func parseFailedRequestReplay(r *reader, raw json.RawMessage) *FailedRequestRepl
 		}),
 		StoppedByPlanLimit: data.boolean("stopped_by_plan_limit"),
 		HasMore:            data.boolean("has_more"),
-	}
-	if raw, ok := data.m["next_cursor"]; ok && !isNull(raw) {
-		result.NextCursor = data.optStr("next_cursor")
+		NextCursor:         data.optStr("next_cursor"),
 	}
 	return result
 }

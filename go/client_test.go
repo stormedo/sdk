@@ -350,7 +350,7 @@ func TestSendRawKeepsStormedoCredentialsSeparate(t *testing.T) {
 }
 
 func TestSerializesBatchTimingAndRetry(t *testing.T) {
-	client, s := newServer(t, respond(http.StatusAccepted, envelope(`{"requests":[`+enqueuedJSON+`]}`)))
+	client, s := newServer(t, respond(http.StatusAccepted, envelope(`{"requests":[`+enqueuedJSON+`,`+strings.Replace(enqueuedJSON, "req_test", "req_audit", 1)+`]}`)))
 	deliverAt := time.Now().Add(time.Minute).Truncate(time.Millisecond)
 	_, err := client.SendBatch(context.Background(), []stormedo.BatchRequest{
 		{
@@ -579,5 +579,41 @@ func TestOmitsTypedNilBodies(t *testing.T) {
 	}
 	if got := s.call(3).body; got != `{"url":"https://example.com/hook","body":null}` {
 		t.Fatalf("explicit null sent %s", got)
+	}
+}
+
+func TestBulkReplayLostResponse(t *testing.T) {
+	c, s := newServer(t, func(w http.ResponseWriter, _ *http.Request, _ int) { cutConnection(w) })
+	_, err := c.ReplayFailedRequests(context.Background(), stormedo.ReplayFailedRequestsOptions{Limit: 1})
+	if asError(t, err).Code != stormedo.CodeNetworkError || s.count() != 1 {
+		t.Fatalf("replay after a lost response: calls=%d err=%v", s.count(), err)
+	}
+}
+
+func TestSubmissionContract(t *testing.T) {
+	ctx := context.Background()
+	url := "https://receiver.example/hook"
+	client, s := newServer(t, respond(202, envelope(`{"requests":[]}`)))
+	for _, key := range []string{" ", "a\tb", strings.Repeat("a", 256)} {
+		_, err := client.Send(ctx, url, stormedo.SendOptions{IdempotencyKey: key})
+		if !errors.Is(err, stormedo.ErrInvalidInput) || s.count() != 0 {
+			t.Fatalf("invalid key reached transport: %v", err)
+		}
+	}
+	_, err := client.SendBatch(ctx, []stormedo.BatchRequest{{URL: url}}, stormedo.SendBatchOptions{})
+	if asError(t, err).Code != stormedo.CodeInvalidResponse {
+		t.Fatalf("accepted incomplete batch: %v", err)
+	}
+
+	client, _ = newServer(t, respond(400, `{"success":false,"data":null,"error":42,"request_id":"trace"}`))
+	_, err = client.Send(ctx, url, stormedo.SendOptions{})
+	if asError(t, err).RequestID != "trace" {
+		t.Fatalf("lost envelope request ID: %v", err)
+	}
+
+	client, _ = newServer(t, respond(202, envelope(`{"id":"req","project_id":"prj","status":"queued","created_at":"2026-01-01T00:00:00Z"}`)))
+	result, err := client.Send(ctx, url, stormedo.SendOptions{})
+	if err != nil || result.ScheduledAt != nil || result.ReplayedFromRequestID != nil {
+		t.Fatalf("omitted optional fields: %v", err)
 	}
 }

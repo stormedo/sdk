@@ -67,11 +67,7 @@ export function intervalTiming(input: IntervalTimingInput): IntervalTiming {
 interface ApiEnvelope {
 	readonly success: boolean;
 	readonly data: unknown;
-	readonly error: {
-		readonly code: string;
-		readonly message: string;
-		readonly details: unknown;
-	} | null;
+	readonly error: unknown;
 	readonly request_id: string;
 }
 
@@ -138,7 +134,7 @@ export class Stormedo {
 				signal: options.signal,
 				retryNetworkError: true,
 			},
-			mapBatch,
+			(value) => mapBatch(value, payload.requests.length),
 		);
 	}
 
@@ -251,7 +247,7 @@ export class Stormedo {
 				headers: this.#jsonHeadersWithoutIdempotency(),
 				body: JSON.stringify(payload),
 				signal: options.signal,
-				retryNetworkError: true,
+				retryNetworkError: false,
 			},
 			mapFailedRequestReplay,
 		);
@@ -552,6 +548,10 @@ export class Stormedo {
 
 	#idempotencyHeaders(idempotencyKey: string): Headers {
 		const headers = new Headers();
+		validateIdempotencyKey(idempotencyKey);
+		if (!/^[ -~]+$/.test(idempotencyKey)) {
+			throw new TypeError("Idempotency-Key headers must be ASCII.");
+		}
 		headers.set("Idempotency-Key", idempotencyKey);
 		return headers;
 	}
@@ -853,6 +853,12 @@ function deliveryTimestamp(value: Date): string {
 	return value.toISOString();
 }
 
+function validateIdempotencyKey(key: string): void {
+	if (!key.trim() || new TextEncoder().encode(key).length > 255 || /\p{Cc}/u.test(key)) {
+		throw new TypeError("Expected a nonblank idempotency key of at most 255 bytes without control characters.");
+	}
+}
+
 function validateBatchRequests(requests: readonly BatchRequest[]): void {
 	if (!Array.isArray(requests)) {
 		throw new TypeError("Batch requests must be an array.");
@@ -870,6 +876,7 @@ function validateBatchRequests(requests: readonly BatchRequest[]): void {
 		if (request.idempotencyKey === undefined) {
 			continue;
 		}
+		validateIdempotencyKey(request.idempotencyKey);
 		if (idempotencyKeys.has(request.idempotencyKey)) {
 			throw new TypeError(
 				"Per-item idempotency keys must be unique within a batch.",
@@ -929,28 +936,29 @@ function parseApiResponse<T>(
 		});
 	}
 
-	if (!isApiEnvelope(payload)) {
+	const envelope = isApiEnvelope(payload) ? payload : null;
+	const requestId = envelope?.request_id || headerRequestId;
+	if (!envelope || !isApiError(envelope.error)) {
 		throw new StormedoError("Stormedo returned an invalid API response.", {
 			code: "invalid_response",
 			status: response.status,
-			requestId: headerRequestId,
+			requestId,
 		});
 	}
 
-	const requestId = payload.request_id || headerRequestId;
-	if (!response.ok || !payload.success) {
+	if (!response.ok || !envelope.success) {
 		throw new StormedoError(
-			payload.error?.message ?? `Stormedo returned HTTP ${response.status}.`,
+			envelope.error?.message ?? `Stormedo returned HTTP ${response.status}.`,
 			{
-				code: payload.error?.code ?? "http_error",
+				code: envelope.error?.code ?? "http_error",
 				status: response.status,
 				requestId,
-				details: payload.error?.details,
+				details: envelope.error?.details,
 			},
 		);
 	}
 
-	if (payload.data === null) {
+	if (envelope.data === null) {
 		throw new StormedoError("Stormedo returned a response without data.", {
 			code: "invalid_response",
 			status: response.status,
@@ -959,7 +967,7 @@ function parseApiResponse<T>(
 	}
 
 	try {
-		return map(payload.data);
+		return map(envelope.data);
 	} catch (cause) {
 		throw new StormedoError("Stormedo returned invalid data.", {
 			code: "invalid_response",
@@ -1038,11 +1046,20 @@ function isApiEnvelope(value: unknown): value is ApiEnvelope {
 	return (
 		typeof value.success === "boolean" &&
 		"data" in value &&
-		(value.error === null ||
-			(isRecord(value.error) &&
-				typeof value.error.code === "string" &&
-				typeof value.error.message === "string")) &&
+		"error" in value &&
 		typeof value.request_id === "string"
+	);
+}
+
+function isApiError(value: unknown): value is {
+	code: string;
+	message: string;
+	details?: unknown;
+} | null {
+	return value === null || (
+		isRecord(value) &&
+		typeof value.code === "string" &&
+		typeof value.message === "string"
 	);
 }
 
@@ -1072,7 +1089,7 @@ function boolean(value: unknown): boolean {
 	return value;
 }
 function nullable<T>(value: unknown, read: (value: unknown) => T): T | null {
-	return value === null ? null : read(value);
+	return value === null || value === undefined ? null : read(value);
 }
 function strings(value: unknown): Record<string, string> {
 	const result = record(value);
@@ -1090,8 +1107,10 @@ function mapEnqueuedRequest(value: unknown): EnqueuedRequest {
 		createdAt: string(request.created_at),
 	};
 }
-function mapBatch(value: unknown): readonly EnqueuedRequest[] {
-	return array(record(value).requests).map(mapEnqueuedRequest);
+function mapBatch(value: unknown, expected: number): readonly EnqueuedRequest[] {
+	const items = array(record(value).requests);
+	if (items.length !== expected) throw new TypeError("Unexpected batch result count.");
+	return items.map(mapEnqueuedRequest);
 }
 function mapRequestListPage(value: unknown): RequestListPage {
 	const page = record(value);
@@ -1236,7 +1255,7 @@ function mapFailedRequestReplay(value: unknown): FailedRequestReplay {
 		}),
 		stoppedByPlanLimit: boolean(result.stopped_by_plan_limit),
 		hasMore: boolean(result.has_more),
-		nextCursor: nullable(result.next_cursor ?? null, string),
+		nextCursor: nullable(result.next_cursor, string),
 	};
 }
 function mapScheduleTiming(value: unknown): ScheduleTimingDefinition {

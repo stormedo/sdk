@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -124,6 +125,11 @@ func (c *Client) execute(ctx context.Context, req apiRequest) (apiResponse, erro
 	endpoint := c.baseURL + strings.TrimLeft(req.path, "/")
 	if len(req.query) > 0 {
 		endpoint += "?" + req.query.Encode()
+	}
+	if key := req.header.Get("Idempotency-Key"); key != "" {
+		if !validIdempotencyKey(key) || strings.ContainsFunc(key, func(r rune) bool { return r > unicode.MaxASCII }) {
+			return apiResponse{}, invalidInput("expected a nonblank Idempotency-Key header of at most 255 printable ASCII characters")
+		}
 	}
 	for name, values := range req.header {
 		if !validHeaderName(name) {
@@ -238,7 +244,9 @@ func parseEnvelope(response apiResponse) (json.RawMessage, string, error) {
 	success := envelope.boolean("success")
 	data := envelope.get("data")
 	errorRaw := envelope.get("error")
-	envelopeRequestID := envelope.str("request_id")
+	if id := envelope.str("request_id"); r.err == nil && id != "" {
+		requestID = id
+	}
 	var apiError object
 	if r.err == nil && !isNull(errorRaw) {
 		apiError = r.object(errorRaw, "response.error")
@@ -247,9 +255,6 @@ func parseEnvelope(response apiResponse) (json.RawMessage, string, error) {
 	}
 	if r.err != nil {
 		return nil, "", invalid("Stormedo returned an invalid API response.", r.err)
-	}
-	if envelopeRequestID != "" {
-		requestID = envelopeRequestID
 	}
 
 	if response.status < 200 || response.status > 299 || !success {
@@ -320,6 +325,10 @@ func jsonRequest(method, path string, payload any, idempotencyKey string) (apiRe
 		header.Set("Idempotency-Key", idempotencyKey)
 	}
 	return apiRequest{method: method, path: path, header: header, body: body, retry: true}, nil
+}
+
+func validIdempotencyKey(key string) bool {
+	return strings.TrimSpace(key) != "" && len(key) <= 255 && !strings.ContainsFunc(key, unicode.IsControl)
 }
 
 func idempotencyKey(key string) string {

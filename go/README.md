@@ -86,6 +86,12 @@ cancellation, err := client.CancelRequest(ctx, "req_123")
 replay, err := client.ReplayRequest(ctx, "req_123", stormedo.ReplayRequestOptions{})
 ```
 
+Keys must be nonblank, contain no control characters and fit in 255 bytes.
+Header keys must be ASCII. An empty string means the key was omitted.
+
+Bulk replay makes one attempt per page. If the response is lost, check
+progress before continuing because the next call may select different sources.
+
 `ReplayFailedRequests` replays up to 100 failed requests that match the list
 filters except `Status`. `ReplayAllFailedRequests` follows the cursor until
 nothing remains and returns one combined result. If the plan limit stops the
@@ -227,11 +233,11 @@ if errors.As(err, &apiErr) {
 | an API code such as `validation_error` | the API rejected the call; `Details` holds the raw JSON details |
 | `http_error` | the API failed without an error code |
 | `invalid_response` | the response was not the expected JSON shape |
-| `network_error` | no complete response, after one automatic retry |
+| `network_error` | no complete response |
 | `request_aborted` | the context was cancelled or timed out; `errors.Is(err, context.DeadlineExceeded)` works |
 
-A transport failure, including one while reading the response, is retried once
-with the same body and idempotency key. HTTP error responses and cancelled
+Except for bulk replay, schedule updates and deletes, the client retries one
+transport failure with the same body and headers. HTTP error responses and cancelled
 contexts are never retried. Submissions get a random idempotency key unless
 you set `IdempotencyKey`. These keys make a retried submission safe; they do
 not replace idempotency in your own business logic.

@@ -116,6 +116,12 @@ test("serializes typed batch timing and retry inputs", async (t) => {
 					scheduled_at: deliverAt.toISOString(),
 					created_at: "2026-08-22T10:00:00Z",
 				},
+				{
+					id: "req_audit",
+					project_id: "prj_123",
+					status: "queued",
+					created_at: "2026-08-22T10:00:00Z",
+				},
 			],
 		});
 	};
