@@ -4,13 +4,12 @@ Send durable HTTP requests, manage schedules and verify signed deliveries.
 Requires Rust 1.88 or newer. The default transport uses reqwest with rustls
 on Tokio. You can also [bring your own transport](#other-executors).
 
-## Install the preview
+## Install
 
-From a Cargo project, install the preview from the public SDK repository.
-The examples use Tokio and `serde_json`.
+From a Cargo project, install the SDK and the dependencies used in the examples.
 
 ```bash
-cargo add --git https://github.com/stormedo/sdk.git --rev 8f8cb0c04b5942c0f55f61d2bb3e00b737ddb880 stormedo
+cargo add stormedo@0.1.0
 cargo add tokio@1 --features macros,rt-multi-thread
 cargo add serde_json@1
 ```
@@ -187,7 +186,7 @@ default transport. This leaves Tokio and reqwest out of the SDK's runtime
 dependencies.
 
 ```bash
-cargo add --git https://github.com/stormedo/sdk.git --rev 8f8cb0c04b5942c0f55f61d2bb3e00b737ddb880 stormedo --no-default-features
+cargo add stormedo@0.1.0 --no-default-features
 ```
 
 Implement `Transport` with your HTTP client. Pass the same
