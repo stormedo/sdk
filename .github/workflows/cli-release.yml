@@ -4,13 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful CLI CI run for the selected cli-v tag
+        description: Successful CLI CI run ID for the cli-v tag to release
         required: true
         type: string
       manifest_sha256:
         description: SHA-256 of SHA256SUMS after reviewing both Windows binaries and all release assets
         required: true
         type: string
+      publish_npm:
+        description: Also publish to npm using trusted publishing
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -28,6 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      commit: ${{ steps.version.outputs.commit }}
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
@@ -41,19 +46,23 @@ jobs:
           RUN_ID: ${{ inputs.run_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$GITHUB_REF_TYPE" = tag
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
           [[ "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e '
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          jq -e '
             .path == ".github/workflows/cli-ci.yml" and .event == "push" and
-            .head_sha == env.GITHUB_SHA and .head_branch == env.GITHUB_REF_NAME and
-            .conclusion == "success"'
-          node cli/scripts/release-version.mjs
+            .conclusion == "success"' <<< "$run"
+          release_tag=$(jq -er .head_branch <<< "$run")
+          commit=$(jq -er .head_sha <<< "$run")
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == "refs/tags/$release_tag" ]]
+          git merge-base --is-ancestor "$commit" origin/main
+          git show "$commit:cli/package.json" | node cli/scripts/release-version.mjs "$release_tag"
+          test "$(git rev-parse --verify "refs/tags/$release_tag^{commit}")" = "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   github:
     needs: validate
-    if: vars.CLI_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -62,7 +71,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cli-release-${{ github.sha }}
+          name: cli-release-${{ needs.validate.outputs.commit }}
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
           path: assets
@@ -77,13 +86,13 @@ jobs:
           sha256sum --check --strict SHA256SUMS
           flags=(--latest=false --verify-tag)
           if [[ "$DIST_TAG" == next ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+          gh release create "cli-v$VERSION" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
             --title "Stormedo CLI $VERSION" --notes "Native CLI and installers for Linux, macOS and Windows. Verify downloads against SHA256SUMS." \
             SHA256SUMS install.sh install.ps1 stormedo-{linux,darwin}-{x64,arm64} stormedo-win32-{x64,arm64}.exe "stormedo-cli-$VERSION.tgz"
 
   npm:
     needs: [validate, github]
-    if: vars.CLI_NPM_PUBLISH_ENABLED == 'true'
+    if: inputs.publish_npm
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -101,7 +110,7 @@ jobs:
       - run: npm install --global npm@11.18.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cli-release-${{ github.sha }}
+          name: cli-release-${{ needs.validate.outputs.commit }}
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
           path: assets
