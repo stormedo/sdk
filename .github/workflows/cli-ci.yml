@@ -137,7 +137,7 @@ jobs:
           npm install --offline --no-audit --no-fund --ignore-scripts "../artifacts/release/stormedo-cli-$version.tgz"
           binary="stormedo-${{ matrix.platform }}"
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=".exe"; fi
-          git diff --no-index --quiet -- "../artifacts/release/$binary" "node_modules/@stormedo/cli/bin/$binary"
+          test "$(git hash-object "../artifacts/release/$binary")" = "$(git hash-object "node_modules/@stormedo/cli/bin/$binary")"
           test "$(node_modules/.bin/stormedo --version)" = "stormedo $version"
       - name: Verify shell installer
         if: runner.os != 'Windows'
