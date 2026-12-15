@@ -2,11 +2,19 @@
 
 Set up a Stormedo project in a server application. This release candidate uses one Rust executable for the standalone CLI and the optional npm launcher. Git is required. The standalone executable does not require Node.js, npm or a Rust toolchain.
 
+## Try the release candidate
+
+From the Git directory of your server application, run the pinned version with Node.js 18 or newer.
+
+```sh
+npx -y @stormedo/cli@0.1.0-rc.1 init
+```
+
+Without Node.js, download `install.sh` for Linux or macOS, or `install.ps1` for Windows, from the [0.1.0-rc.1 release](https://github.com/stormedo/sdk/releases/tag/cli-v0.1.0-rc.1). Review the script before running it. It checks the binary's SHA-256 digest and installs under `~/.local/bin`. Use the path printed by the installer to run `init` in the server application.
+
 ## Try a local build
 
 Run `cargo build --locked --release` in this directory with Rust 1.89 or newer. From the server application's Git directory, run `/absolute/path/to/cli/target/release/stormedo init`. The CLI uses the Stormedo API. An owner or admin must approve setup. Do not use a production account for automated tests.
-
-After public release, the same commands will work through `npx -y @stormedo/cli@latest init` or the standalone installers documented at [stormedo.com/setup.md](https://stormedo.com/setup.md).
 
 ## Commands
 
@@ -43,4 +51,4 @@ For a release, build and test the same tagged source on each target. Collect the
 
 Run `npm run pack-release` on Linux with the full set. It stages one npm archive containing the native executables, versioned installers with embedded SHA-256 digests and a checksum manifest in `artifacts/release/`. The npm launcher selects the bundled executable without downloading code at runtime. Test the finished archive and installers on each target before release. Release only approved artifacts, including any required platform signatures, and resolve antivirus detections before distributing a build.
 
-The installer templates in `scripts/` require packaging. Only the generated installers and matching native assets belong on the GitHub release at `cli-v<version>`. They install under the user's local bin directory and refuse to replace an existing file. The [CLI release guide](../docs/03-releasing.md#cli-releases) covers the separate publication step and npm setup. Release candidates use `next`. No SDK release tag publishes the CLI.
+The installer templates in `scripts/` require packaging. Only the generated installers and matching native assets belong on the GitHub release at `cli-v<version>`. They install under the user's local bin directory and refuse to replace an existing file. The [CLI release guide](https://github.com/stormedo/sdk/blob/main/docs/03-releasing.md#cli-releases) covers the separate publication step and npm setup. Release candidates use `next`. No SDK release tag publishes the CLI.
