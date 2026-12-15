@@ -1,6 +1,6 @@
 [package]
 name = "stormedo-cli"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Set up and verify Stormedo in a server application"

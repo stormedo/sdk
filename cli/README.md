@@ -1,16 +1,16 @@
 # Stormedo CLI
 
-Set up a Stormedo project in a server application. This release candidate uses one Rust executable for the standalone CLI and the optional npm launcher. Git is required. The standalone executable does not require Node.js, npm or a Rust toolchain.
+Set up a Stormedo project in a server application. The CLI uses one Rust executable for the standalone CLI and the optional npm launcher. Git is required. The standalone executable does not require Node.js, npm or a Rust toolchain.
 
-## Try the release candidate
+## Set up your project
 
-From the Git directory of your server application, run the pinned version with Node.js 18 or newer.
+From the Git directory of your server application, run the latest stable version with Node.js 18 or newer.
 
 ```sh
-npx -y @stormedo/cli@0.1.0-rc.1 init
+npx -y @stormedo/cli@latest init
 ```
 
-Without Node.js, download `install.sh` for Linux or macOS, or `install.ps1` for Windows, from the [0.1.0-rc.1 release](https://github.com/stormedo/sdk/releases/tag/cli-v0.1.0-rc.1). Review the script before running it. It checks the binary's SHA-256 digest and installs under `~/.local/bin`. Use the path printed by the installer to run `init` in the server application.
+Without Node.js, download `install.sh` for Linux or macOS, or `install.ps1` for Windows, from the [0.1.0 release](https://github.com/stormedo/sdk/releases/tag/cli-v0.1.0). Review the script before running it. It checks the binary's SHA-256 digest and installs under `~/.local/bin`. Use the path printed by the installer to run `init` in the server application.
 
 ## Try a local build
 
