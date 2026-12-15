@@ -20,6 +20,8 @@ count as extra requests.
 | Go | [`github.com/stormedo/sdk/go`](https://pkg.go.dev/github.com/stormedo/sdk/go) | Go 1.26+ | [Go SDK README](go/README.md) |
 | Rust | [`stormedo`](https://crates.io/crates/stormedo) | Rust 1.88+ | [Rust SDK README](rust/README.md) |
 
+The [Stormedo CLI](cli/README.md) is a separate Rust tool for approving a project, configuring its API key and verifying a delivery.
+
 ## Install
 
 ```bash

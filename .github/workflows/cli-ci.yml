@@ -1,0 +1,145 @@
+name: CLI CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+    paths: ["cli/**", ".github/workflows/cli-*.yml"]
+  pull_request:
+    paths: ["cli/**", ".github/workflows/cli-*.yml"]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x64, host: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-24.04-arm, platform: linux-arm64, host: aarch64-unknown-linux-gnu }
+          - { runner: macos-15-intel, platform: darwin-x64, host: x86_64-apple-darwin }
+          - { runner: macos-15, platform: darwin-arm64, host: aarch64-apple-darwin }
+          - { runner: windows-2025, platform: win32-x64, host: x86_64-pc-windows-msvc }
+          - { runner: windows-11-arm, platform: win32-arm64, host: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: cli
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Select native Rust toolchain
+        run: |
+          rustup toolchain install stable-${{ matrix.host }} --profile minimal
+          rustup override set stable-${{ matrix.host }}
+          rustc -vV | grep -Fx 'host: ${{ matrix.host }}'
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
+        if: matrix.platform == 'linux-x64'
+        with:
+          tool: cargo-nextest,cargo-audit
+      - name: Check and test the locked CLI
+        if: matrix.platform == 'linux-x64'
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --check
+          cargo audit
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo nextest run --locked
+      - name: Build native executable
+        run: |
+          cargo build --locked --release
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
+          mkdir -p artifacts/native
+          cp "target/release/stormedo$suffix" "artifacts/native/stormedo-${{ matrix.platform }}$suffix"
+      - name: Check finished Windows binary with Microsoft Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/scan-windows.ps1 ./artifacts/native/stormedo-${{ matrix.platform }}.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cli-native-${{ matrix.platform }}
+          path: cli/artifacts/native/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: cli-native-*
+          path: cli/artifacts/native
+          merge-multiple: true
+      - name: Pack and verify all six binaries
+        working-directory: cli
+        run: |
+          npm run pack-release
+          cd artifacts/release
+          sha256sum --check --strict SHA256SUMS
+          cat SHA256SUMS
+          sha256sum SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cli-release-${{ github.sha }}
+          path: cli/artifacts/release/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  install:
+    needs: package
+    strategy: *platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cli
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: cli-release-${{ github.sha }}
+          path: cli/artifacts/release
+      - name: Install the npm tarball offline and run its command
+        run: |
+          test "$(node -p "process.platform + '-' + process.arch")" = '${{ matrix.platform }}'
+          version=$(node -p "require('./package.json').version")
+          mkdir consumer
+          cd consumer
+          echo '{"private":true}' > package.json
+          npm install --offline --no-audit --no-fund --ignore-scripts "../artifacts/release/stormedo-cli-$version.tgz"
+          test "$(node_modules/.bin/stormedo --version)" = "stormedo $version"
+      - name: Verify shell installer
+        if: runner.os != 'Windows'
+        run: bash scripts/test-install.sh artifacts/release
+      - name: Verify PowerShell installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-install.ps1 ./artifacts/release
