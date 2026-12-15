@@ -1,0 +1,135 @@
+name: Release CLI
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful CLI CI run for the selected cli-v tag
+        required: true
+        type: string
+      manifest_sha256:
+        description: SHA-256 of SHA256SUMS after reviewing both Windows binaries and all release assets
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: cli-release
+  cancel-in-progress: false
+
+env:
+  MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a reviewed release tag on main and a successful build of that exact tag
+        id: version
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e '
+            .path == ".github/workflows/cli-ci.yml" and .event == "push" and
+            .head_sha == env.GITHUB_SHA and .head_branch == env.GITHUB_REF_NAME and
+            .conclusion == "success"'
+          node cli/scripts/release-version.mjs
+
+  github:
+    needs: validate
+    if: vars.CLI_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-release-${{ github.sha }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: assets
+      - name: Publish reviewed standalone installers and binaries
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIST_TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          echo "$MANIFEST_SHA256  SHA256SUMS" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
+          flags=(--latest=false --verify-tag)
+          if [[ "$DIST_TAG" == next ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+            --title "Stormedo CLI $VERSION" --notes "Native CLI and installers for Linux, macOS and Windows. Verify downloads against SHA256SUMS." \
+            SHA256SUMS install.sh install.ps1 stormedo-{linux,darwin}-{x64,arm64} stormedo-win32-{x64,arm64}.exe "stormedo-cli-$VERSION.tgz"
+
+  npm:
+    needs: [validate, github]
+    if: vars.CLI_NPM_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      DIST_TAG: ${{ needs.validate.outputs.tag }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - run: npm install --global npm@11.18.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-release-${{ github.sha }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: assets
+      - name: Publish the same verified archive to npm
+        working-directory: assets
+        run: |
+          echo "$MANIFEST_SHA256  SHA256SUMS" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
+          npm publish "./stormedo-cli-$VERSION.tgz" --access public --tag "$DIST_TAG" --provenance
+
+  verify:
+    needs: [validate, npm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Verify a fresh registry installation
+        run: |
+          echo '{"private":true}' > package.json
+          for attempt in {1..20}; do
+            if npm install --ignore-scripts --no-audit --no-fund --prefer-online --fetch-retries=0 --fetch-timeout=10000 "@stormedo/cli@$VERSION"; then
+              break
+            fi
+            test "$attempt" -lt 20
+            sleep 10
+          done
+          test "$(node_modules/.bin/stormedo --version)" = "stormedo $VERSION"

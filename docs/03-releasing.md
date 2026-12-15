@@ -231,3 +231,44 @@ For subsequent releases, configure crates.io trusted publishing for
 trust. The workflow checks tag and ancestry, reruns SDK CI, performs a
 dry run, and obtains a short-lived publishing token through GitHub OIDC.
 Confirm the published version builds in a fresh application.
+
+## CLI releases
+
+The CLI has separate release controls. Leave `CLI_RELEASE_ENABLED` and
+`CLI_NPM_PUBLISH_ENABLED` unset until ready. A branch push or a CLI tag
+only builds and tests. Changing either variable alone never publishes.
+
+1. Match the versions in `cli/Cargo.toml`, `cli/Cargo.lock` and
+   `cli/package.json`. Prepare the changelog and merge after CLI CI passes.
+   Push the annotated `cli-v<version>` tag on the reviewed commit on main.
+2. Wait for **CLI CI** on the tag. It tests the Rust code on Linux, builds
+   six native executables, scans both Windows builds with Microsoft Defender
+   and installs the same npm archive and generated installer on each platform.
+   Installers use local copies of the exact assets during CI. Missing Defender
+   on a tag, a detection or a failed installer check blocks release.
+3. Download the tag run's `cli-release-<commit>` artifact within 14 days.
+   Extract it and run `sha256sum --check --strict SHA256SUMS`, then
+   `sha256sum SHA256SUMS`. Compare the latter with the run summary. Inspect
+   the npm archive and check both Windows hashes against the scan summaries.
+   Resolve outstanding antivirus findings on those exact files before release.
+   A clean result from one scanner cannot clear another scanner's detection.
+4. Set the repository variable `CLI_RELEASE_ENABLED=true` when approved.
+   Dispatch **Release CLI** on the **tag**, supplying the successful tag run ID
+   and the reviewed SHA-256 of `SHA256SUMS`. For example, use
+   `gh workflow run cli-release.yml --ref cli-v0.1.0-rc.1 -f run_id=RUN_ID -f manifest_sha256=DIGEST`
+   with the maintainer account. This publishes the reviewed assets to GitHub
+   without rebuilding. Prereleases use npm `next` and stable versions use
+   `latest`. CLI releases leave the repository's default GitHub release alone.
+5. For the first npm release keep `CLI_NPM_PUBLISH_ENABLED` off. Follow the
+   [first npm release](#first-npm-release) account and 2FA checks. From the
+   verified artifact directory, run
+   `npm publish ./stormedo-cli-0.1.0-rc.1.tgz --access public --tag next --provenance=false`.
+   Check `npx -y @stormedo/cli@0.1.0-rc.1 --version` in a fresh directory.
+   Substitute the actual version for a different release candidate.
+6. For subsequent versions configure npm trusted publishing on
+   `@stormedo/cli` for `stormedo/sdk`, workflow `cli-release.yml`, no
+   environment, direct publish permission. Set `CLI_NPM_PUBLISH_ENABLED=true`
+   when preparing that release. The workflow publishes the verified tarball
+   with provenance after the GitHub release and checks a fresh npm install.
+   If verification alone fails, rerun only that job. Never republish an
+   existing version or move a published tag.
