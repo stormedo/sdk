@@ -272,5 +272,7 @@ is optional for each run. No repository variables are required for the CLI.
    or add `-f publish_npm=true` to the command. The workflow publishes the
    verified tarball with provenance after the GitHub release and checks a
    fresh npm install. Prereleases use `next` and stable versions use `latest`.
+   The `verify` job tries the exact version immediately and retries failed
+   installs every 30 seconds for up to 20 minutes while npm processes the upload.
    If verification alone fails, rerun only that job. Never republish an
    existing version or move a published tag.

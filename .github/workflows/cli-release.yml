@@ -124,7 +124,7 @@ jobs:
   verify:
     needs: [validate, npm]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
@@ -134,11 +134,13 @@ jobs:
       - name: Verify a fresh registry installation
         run: |
           echo '{"private":true}' > package.json
-          for attempt in {1..20}; do
-            if npm install --ignore-scripts --no-audit --no-fund --prefer-online --fetch-retries=0 --fetch-timeout=10000 "@stormedo/cli@$VERSION"; then
-              break
+          deadline=$((SECONDS + 20 * 60))
+          until npm install --ignore-scripts --no-audit --no-fund --prefer-online --fetch-retries=0 --fetch-timeout=10000 "@stormedo/cli@$VERSION"; do
+            remaining=$((deadline - SECONDS))
+            if (( remaining <= 0 )); then
+              echo "::error::Could not install @stormedo/cli@$VERSION after 20 minutes. Rerun only the verify job."
+              exit 1
             fi
-            test "$attempt" -lt 20
-            sleep 10
+            sleep "$((remaining < 30 ? remaining : 30))"
           done
           test "$(node_modules/.bin/stormedo --version)" = "stormedo $VERSION"
